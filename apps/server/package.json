@@ -15,8 +15,8 @@
     "build": "tsc -b",
     "typecheck": "tsc -b --pretty false",
     "dry-run": "node dist/cli.js",
-    "recognize": "node dist/recognize-cli.js",
-    "start": "node dist/server.js"
+    "recognize": "node --env-file-if-exists=../../.env dist/recognize-cli.js",
+    "start": "node --env-file-if-exists=../../.env dist/server.js"
   },
   "dependencies": {
     "@reelkeeper/core": "workspace:*",

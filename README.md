@@ -4,6 +4,14 @@ ReelKeeper is a self-hosted movie library organizer. It identifies movie files,
 matches metadata, and manages Kodi-compatible metadata files. It does not play
 videos.
 
+## Documentation
+
+- [Architecture](docs/ARCHITECTURE.md): workspace structure, runtime flows,
+  storage model, and filesystem safety boundaries.
+- [HTTP API](docs/API.md): endpoints, payloads, SSE events, and status codes.
+- [Development and operations](docs/DEVELOPMENT.md): local setup, test commands,
+  troubleshooting, data layout, backups, and deployment notes.
+
 ## Requirements
 
 - Node.js 22.13.1 or later
@@ -21,31 +29,33 @@ The initial deployment target is Synology DS218play with DSM 7.2 or later.
 ## Development
 
 ```sh
-corepack pnpm install
-corepack pnpm test
-corepack pnpm lint
-corepack pnpm format:check
-corepack pnpm plan:dry-run
+pnpm install
+pnpm test
+pnpm lint
+pnpm format:check
+pnpm plan:dry-run
 ```
 
 The test command type-checks and builds the workspace before running Vitest.
 Package tests are kept beside their source files.
 Start the web development server with
-`corepack pnpm --filter @reelkeeper/web dev`; it proxies `/api` requests to
+`pnpm --filter @reelkeeper/web exec vite`; it proxies `/api` requests to
 `http://127.0.0.1:3000` by default. Set `REELKEEPER_API_TARGET` to use a
 different local API address.
 The dry-run command reads `apps/server/examples/loose-file.json` and prints a
 placement plan without changing files. All planned filesystem changes require
 manual approval; conflicts and ambiguous layouts produce a review result.
 
-TMDB credentials are supplied locally through `TMDB_ACCESS_TOKEN`; copy
-`.env.example` only as a reference and never commit a real token. The recognizer
-can be run with:
+For local development, copy `.env.example` to `.env` in the workspace root and
+set `TMDB_ACCESS_TOKEN`, `REELKEEPER_DATA_DIR`, and `MOVIE_LIBRARY_ROOT` to
+your local values. The server and recognizer load this file automatically;
+existing environment variables take precedence. `.env` is ignored by Git:
+never commit or share a real token. The recognizer can be run with:
 
 ```sh
-corepack pnpm --filter @reelkeeper/server build
-corepack pnpm --filter @reelkeeper/server recognize -- "Amber Coast 2004.mkv"
-corepack pnpm --filter @reelkeeper/server start
+pnpm --filter @reelkeeper/server build
+pnpm --filter @reelkeeper/server recognize -- "Amber Coast 2004.mkv"
+pnpm --filter @reelkeeper/server start
 ```
 
 The recognizer returns ranked candidates for manual review and does not apply
@@ -99,9 +109,9 @@ The deployment helpers in `deploy/synology` target the DS218play's ARM64
 Node.js 22 runtime. Build the server and web app from a clean checkout:
 
 ```sh
-corepack pnpm install --frozen-lockfile
-corepack pnpm --filter @reelkeeper/server build
-corepack pnpm --filter @reelkeeper/web build
+pnpm install --frozen-lockfile
+pnpm --filter @reelkeeper/server build
+pnpm --filter @reelkeeper/web build
 ```
 
 Copy the workspace, including the generated `dist` directories and
@@ -111,7 +121,7 @@ are selected for its Linux ARM64 runtime:
 
 ```sh
 cd /volume1/appdata/reelkeeper/app
-corepack pnpm install --prod --frozen-lockfile --filter @reelkeeper/server...
+pnpm install --prod --frozen-lockfile --filter @reelkeeper/server...
 ```
 
 If `better-sqlite3` cannot load on the NAS, stop deployment and resolve the

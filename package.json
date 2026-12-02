@@ -8,12 +8,12 @@
     "node": ">=22.13.1"
   },
   "scripts": {
-    "build": "corepack pnpm typecheck && corepack pnpm --filter @reelkeeper/web build",
+    "build": "pnpm typecheck && pnpm --filter @reelkeeper/web build",
     "lint": "eslint .",
     "format:check": "prettier --check .",
     "format": "prettier --write .",
-    "plan:dry-run": "corepack pnpm --filter @reelkeeper/server build && corepack pnpm --filter @reelkeeper/server dry-run -- examples/loose-file.json",
-    "test": "corepack pnpm build && vitest run",
+    "plan:dry-run": "pnpm --filter @reelkeeper/server build && pnpm --filter @reelkeeper/server dry-run -- examples/loose-file.json",
+    "test": "pnpm build && vitest run",
     "typecheck": "tsc -b --pretty false"
   },
   "devDependencies": {

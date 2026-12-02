@@ -1,0 +1,308 @@
+# ReelKeeper development and operations
+
+## Requirements
+
+- Node.js 22.13.1 or later;
+- pnpm 12.21.0;
+- network access to TMDB for real metadata searches;
+- a writable movie library;
+- a data directory outside the movie library.
+
+The repository declares pnpm in `package.json` and contains
+`pnpm-lock.yaml`.
+
+## Install
+
+From the repository root:
+
+```powershell
+pnpm install --frozen-lockfile
+```
+
+On Windows, if pnpm is not on `PATH`, install the declared version:
+
+```powershell
+npm install --global pnpm@12.21.0
+```
+
+Do not use `npm install` for this workspace. It contains pnpm workspace
+references such as `workspace:*`.
+
+## Environment configuration
+
+Copy `.env.example` to `.env`:
+
+```powershell
+Copy-Item .env.example .env
+```
+
+Required variables:
+
+| Variable              | Purpose                                |
+| --------------------- | -------------------------------------- |
+| `TMDB_ACCESS_TOKEN`   | TMDB Bearer/read access token          |
+| `REELKEEPER_DATA_DIR` | SQLite and reversible backup directory |
+| `MOVIE_LIBRARY_ROOT`  | movie library root                     |
+
+Optional variables:
+
+| Variable                        | Default     | Purpose              |
+| ------------------------------- | ----------- | -------------------- |
+| `REELKEEPER_HOST`               | `127.0.0.1` | API listener host    |
+| `REELKEEPER_PORT`               | `3000`      | API listener port    |
+| `WATCHER_POLL_INTERVAL_SECONDS` | `5`         | scan interval        |
+| `WATCHER_STABILITY_SECONDS`     | `15`        | required stable time |
+
+Example Windows development values:
+
+```dotenv
+TMDB_ACCESS_TOKEN=replace-me
+REELKEEPER_DATA_DIR=C:\Users\you\AppData\Local\ReelKeeper\data
+MOVIE_LIBRARY_ROOT=C:\Users\you\Downloads\Videoteca
+REELKEEPER_HOST=127.0.0.1
+REELKEEPER_PORT=3000
+WATCHER_POLL_INTERVAL_SECONDS=5
+WATCHER_STABILITY_SECONDS=15
+```
+
+Use a dedicated local test library. `REELKEEPER_DATA_DIR` must not be inside
+`MOVIE_LIBRARY_ROOT`.
+
+Never commit `.env` or share a real TMDB token.
+
+## Local development
+
+Open one terminal for the API:
+
+```powershell
+pnpm --filter @reelkeeper/server build
+pnpm --filter @reelkeeper/server start
+```
+
+Open another terminal for Vite:
+
+```powershell
+pnpm --filter @reelkeeper/web exec vite
+```
+
+Vite proxies `/api` to `http://127.0.0.1:3000` by default. If 5173 is occupied,
+Vite may select another port and print it in the terminal.
+
+To change the API target:
+
+```powershell
+$env:REELKEEPER_API_TARGET="http://127.0.0.1:3000"
+pnpm --filter @reelkeeper/web exec vite
+```
+
+Useful API checks:
+
+```powershell
+curl.exe http://127.0.0.1:3000/api/health
+curl.exe http://127.0.0.1:3000/api/inbox
+curl.exe http://127.0.0.1:3000/api/library
+curl.exe http://127.0.0.1:3000/api/history
+```
+
+## Build and validation
+
+Full workspace build:
+
+```powershell
+pnpm run build
+```
+
+It type-checks the workspace and builds `apps/web/dist`.
+
+Type check:
+
+```powershell
+pnpm typecheck
+```
+
+Test suite:
+
+```powershell
+pnpm test
+```
+
+Lint:
+
+```powershell
+pnpm lint
+```
+
+Formatting check:
+
+```powershell
+pnpm format:check
+```
+
+Apply formatting:
+
+```powershell
+pnpm format
+```
+
+Tests are Vitest files kept beside the implementation and in package source
+folders.
+
+## Dry-run placement
+
+The CLI reads `apps/server/examples/loose-file.json`:
+
+```powershell
+pnpm plan:dry-run
+```
+
+Equivalent direct commands:
+
+```powershell
+pnpm --filter @reelkeeper/server build
+pnpm --filter @reelkeeper/server dry-run -- apps/server/examples/loose-file.json
+```
+
+Dry-run plans never perform moves or writes. Review the returned reason when
+status is `review`.
+
+## Recognizer CLI
+
+Build and run:
+
+```powershell
+pnpm --filter @reelkeeper/server build
+pnpm --filter @reelkeeper/server recognize -- "Amber Coast 2004.mkv"
+```
+
+The recognizer prints ranked candidates and review status. It does not move,
+rename, or write files.
+
+## Data layout
+
+A normal local setup:
+
+```text
+MOVIE_LIBRARY_ROOT/
+├── Movie (2024)/poster.jpg
+├── Movie (2024)/Movie (2024).mkv
+└── loose-video.mkv
+
+REELKEEPER_DATA_DIR/
+├── reelkeeper.sqlite
+├── reelkeeper.sqlite-shm
+├── reelkeeper.sqlite-wal
+└── backups/
+    └── <batch>/<operation>.bak
+```
+
+SQLite database and write backups must remain outside the library. Do not point
+`REELKEEPER_DATA_DIR` at a subdirectory of `MOVIE_LIBRARY_ROOT`.
+
+## Migrations
+
+Migrations are SQL files in `apps/server/migrations`:
+
+```text
+001_initial.sql
+002_operation_write_backups.sql
+003_inbox_items.sql
+004_movie_metadata_state.sql
+```
+
+The database opens, records pending migrations, and applies them inside
+transactions. Applied versions are stored in `schema_migrations`.
+
+Use the database migration mechanism rather than editing the SQLite file
+manually.
+
+## Safety and approval behavior
+
+Automatic scanning and recognition do not modify the library. Metadata editing
+and undo require `approved: true` through the API. The filesystem executor:
+
+- validates relative paths;
+- prevents traversal outside the library;
+- refuses symlinks;
+- records operations before execution;
+- creates backups for existing NFO/artwork files;
+- compares hashes before undo;
+- reverses a failed batch when possible.
+
+Do not treat a successful undo as safe if the API reports
+`partial_undo`; inspect the batch error and filesystem state.
+
+## Synology deployment
+
+Build on a compatible workstation:
+
+```powershell
+pnpm install --frozen-lockfile
+pnpm --filter @reelkeeper/server build
+pnpm --filter @reelkeeper/web build
+```
+
+Do not copy Windows `node_modules` to a NAS. Reinstall production dependencies
+on the NAS so native modules match Linux ARM64:
+
+```sh
+pnpm install --prod --frozen-lockfile --filter @reelkeeper/server...
+```
+
+Deployment helpers are under `deploy/synology`:
+
+- `reelkeeper-service.sh`: start/stop/status;
+- `runtime-check.sh`: Node/architecture/native SQLite validation;
+- `backup.sh`: consistent application backup;
+- `reelkeeper.env.example`: environment template.
+
+The API must remain bound to loopback and must not be exposed directly to the
+LAN. Use HTTPS and an access-controlled reverse proxy if remote UI access is
+required.
+
+## Troubleshooting
+
+### `Cannot read properties of null (reading 'matches')`
+
+Do not run `npm install` in this pnpm workspace. Install pnpm and retry:
+
+```powershell
+npm install --global pnpm@12.21.0
+pnpm install --frozen-lockfile
+```
+
+### `corepack` is not recognized
+
+The repository scripts no longer need Corepack on Windows. Use `pnpm` directly:
+
+```powershell
+pnpm run build
+pnpm test
+```
+
+### Port 3000 is in use
+
+Inspect the listener:
+
+```powershell
+Get-NetTCPConnection -LocalPort 3000 -State Listen
+```
+
+If the process is the ReelKeeper server, keep it; otherwise stop only that
+specific process or change `REELKEEPER_PORT` before restarting.
+
+### Vite uses 5174 or another port
+
+Port 5173 was occupied. Open the URL printed by Vite. It continues to proxy API
+requests to port 3000 unless `REELKEEPER_API_TARGET` is changed.
+
+### Server refuses to start
+
+Check:
+
+- `.env` exists in the workspace root;
+- `TMDB_ACCESS_TOKEN` is not empty;
+- `REELKEEPER_DATA_DIR` is accessible;
+- `MOVIE_LIBRARY_ROOT` is an existing directory;
+- data and library roots are different;
+- port 3000 is not occupied;
+- `better-sqlite3` matches the current Node architecture.

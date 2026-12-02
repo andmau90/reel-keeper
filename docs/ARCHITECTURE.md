@@ -1,0 +1,243 @@
+# ReelKeeper architecture
+
+## Purpose
+
+ReelKeeper is a self-hosted library organizer for movie files. It:
+
+- scans a shallow, flat movie-library structure;
+- parses names and queries TMDB for candidates;
+- keeps recognition results in a persistent review inbox;
+- prepares deterministic move/rename plans;
+- writes Kodi NFO and artwork files only after explicit approval;
+- records reversible filesystem operations and supports safe undo.
+
+ReelKeeper does not play videos and does not move or rename files during
+automatic recognition.
+
+## Workspace layout
+
+```text
+reel-keeper/
+├── apps/
+│   ├── server/                 Fastify API, SQLite, watcher, TMDB, filesystem
+│   └── web/                    React/Vite user interface
+├── packages/
+│   ├── core/                   Pure filename and move-planning logic
+│   └── shared/                 Zod schemas and API types
+├── deploy/synology/            DSM service, runtime and backup helpers
+├── docs/                       Technical documentation
+└── pnpm-workspace.yaml         pnpm workspace package selection
+```
+
+The dependency direction is mostly:
+
+```text
+apps/web -> packages/shared
+apps/server -> packages/shared
+apps/server -> packages/core
+packages/core -> packages/shared
+```
+
+The core package is kept pure: it receives values and returns plans, without
+filesystem access or network requests. The server package owns I/O, persistence,
+TMDB access, and process lifecycle.
+
+## Runtime composition
+
+`apps/server/src/server.ts` builds the server dependency graph:
+
+1. load and validate server configuration;
+2. require `TMDB_ACCESS_TOKEN`;
+3. open the SQLite database;
+4. create the TMDB client and SQLite search cache;
+5. create the operation executor, metadata writer, and library watcher;
+6. create the Fastify application;
+7. start the listener and library watcher;
+8. close the watcher and database on `SIGINT` or `SIGTERM`.
+
+The default listener is `127.0.0.1:3000`. It is intentionally loopback-bound.
+There is no built-in authentication or authorization layer.
+
+## Library scan model
+
+`scanLibrary()` is intentionally shallow:
+
+- only the configured library root and direct children are inspected;
+- supported video extensions include MKV, MP4, AVI, MOV, WMV, M4V, MPG, MPEG,
+  TS, M2TS, WEBM, FLV, OGV, and 3GP;
+- symlinks are not followed;
+- a root loose video becomes a `loose_file` entry;
+- a direct folder containing exactly one or more videos becomes an
+  `existing_folder` entry;
+- folders with no recognized videos are ignored;
+- folders with multiple videos remain valid scan entries but require manual
+  review instead of automatic recognition.
+
+Linked companions are selected by filename stem. Folder artwork is recognized
+when named `poster` or `fanart` with JPEG, PNG, or WEBP extensions.
+
+## Recognition and inbox flow
+
+The library watcher polls on an interval and processes at most one recognition
+item at a time.
+
+```text
+scanner observation
+  -> persisted inbox item
+  -> observing
+  -> stable for N poll intervals
+  -> queued
+  -> processing
+  -> candidates_found | needs_review | error
+```
+
+The file signature is a JSON snapshot of supported video size and mtime values.
+It is used to avoid recognizing files while they are still changing. A changed
+signature resets the item to `observing` and clears old candidates.
+
+Default timing is:
+
+- poll every 5 seconds;
+- wait for 15 seconds of stability;
+- translate stability seconds and poll seconds into an integer stable-poll
+  count.
+
+If a file disappears during recognition or changes signature, the queue does not
+publish stale recognition results. Interrupted `processing` rows are changed
+back to `queued` when the watcher starts.
+
+TMDB recognition:
+
+1. parse a movie name and optional year;
+2. search TMDB;
+3. score and rank candidates;
+4. store candidates and a review reason;
+5. leave filesystem state unchanged.
+
+Missing or ambiguous years, no candidates, unparseable names, and multiple
+videos are explicit manual-review outcomes.
+
+## Placement planning
+
+The core planner normalizes and validates the selected movie title and year, then
+produces a plan such as:
+
+- loose file: create one target folder, move the video, and move linked
+  companions;
+- existing folder: rename the folder and single video, and rename linked
+  sidecars as needed;
+- already matching layout: return `no_op`;
+- unsafe or ambiguous layout: return `review` with a reason.
+
+Companion and destination collision checks prevent a dry-run plan from silently
+overwriting existing paths. Case-only renames are handled by the executor using
+a temporary intermediate name.
+
+No placement endpoint or UI currently applies a move plan automatically. Plans
+are represented in the core package and CLI dry-run flow, while write approval
+is implemented for metadata operations.
+
+## Metadata and NFO model
+
+Manual metadata editing uses the selected inbox TMDB candidate. It reads existing
+Kodi NFO XML, merges selected TMDB values, and retains unknown XML elements.
+
+Supported editable fields are:
+
+- title;
+- original title;
+- year;
+- release date;
+- plot;
+- tagline;
+- runtime;
+- genres;
+- studios;
+- directors;
+- actors;
+- rating.
+
+Manually edited fields can be persisted as locks in
+`movie_metadata_state.locked_fields`. Future TMDB refreshes preserve those locked
+fields.
+
+Poster and fanart behavior:
+
+- existing artwork is preserved by default;
+- missing artwork can be downloaded;
+- replacing artwork requires explicit replacement approval.
+
+## Filesystem operation and undo model
+
+Before applying an operation batch, the executor:
+
+- requires explicit approval;
+- validates every relative path;
+- verifies that paths stay below the library root;
+- rejects symlinks;
+- records every operation in SQLite before changing the library;
+- writes NFO/artwork using temporary files and atomic rename.
+
+Existing files are backed up below `REELKEEPER_DATA_DIR/backups/<batch>/<operation>.bak`.
+The backup stores the original bytes and SHA-256 hash.
+
+Each completed operation has an output hash. Undo:
+
+- requires an explicit approval request;
+- processes completed operations in reverse order;
+- refuses to undo if a destination changed after it was written;
+- refuses to overwrite an occupied original path;
+- verifies backup existence and backup hash;
+- stops safely if it encounters a conflict or damaged backup;
+- records `partial_undo` when only part of a batch could be reversed.
+
+An execution failure automatically reverses completed operations in reverse
+order. The batch is marked `failed` or `partial_failure` according to whether
+rollback completed.
+
+## SQLite model
+
+The database is `REELKEEPER_DATA_DIR/reelkeeper.sqlite`. SQLite runs with WAL
+journal mode and foreign keys enabled.
+
+Numbered migrations are in `apps/server/migrations`. Migration application is
+tracked in `schema_migrations`.
+
+Important tables:
+
+| Table                  | Role                                               |
+| ---------------------- | -------------------------------------------------- |
+| `inbox_items`          | persistent watcher/recognition queue               |
+| `movie_metadata_state` | TMDB selection and field locks                     |
+| `operation_batches`    | reversible operation batch state                   |
+| `operations`           | individual steps, status, output and backup hashes |
+| `tmdb_cache`           | cached TMDB search responses                       |
+| `settings`             | future/persisted application settings              |
+| `schema_migrations`    | applied migration versions                         |
+
+Legacy tables `movies` and `candidates` are created by migration 001, while
+current recognition state is primarily stored in `inbox_items`.
+
+## Frontend state
+
+The React application has three main routes:
+
+- `/inbox`: pending review and recognition results;
+- `/library`: shallow library folder scan;
+- `/history`: latest operation batches and undo controls;
+- `/inbox/:id` or `/library/:id`: item detail view.
+
+It initially loads `/api/inbox` and `/api/library`, and maintains live updates
+through `/api/events`. Shared Zod schemas validate API responses before they
+are used.
+
+## Security boundaries
+
+- keep `REELKEEPER_DATA_DIR` outside `MOVIE_LIBRARY_ROOT`;
+- keep API binding on loopback;
+- never expose the API directly to an untrusted network;
+- store `TMDB_ACCESS_TOKEN` outside source control;
+- treat library paths and operation paths as untrusted input;
+- never follow symlinks when scanning or writing;
+- require explicit approval before metadata or filesystem writes;
+- do not expose raw filesystem paths outside the library-relative model.
