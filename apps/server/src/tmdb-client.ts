@@ -33,6 +33,58 @@ const TmdbMovieDetailsSchema = z.object({
   backdropPath: z.string().nullable(),
 });
 
+const TmdbTvSearchResponseSchema = z.object({
+  results: z.array(
+    z.object({
+      id: z.number().int().positive(),
+      name: z.string().nullish(),
+      original_name: z.string().nullish(),
+      first_air_date: z.string().nullish(),
+      overview: z.string().nullish(),
+      poster_path: z.string().nullish(),
+      backdrop_path: z.string().nullish(),
+    }),
+  ),
+});
+
+const TmdbTvDetailsResponseSchema = z.object({
+  id: z.number().int().positive(),
+  name: z.string().nullish(),
+  original_name: z.string().nullish(),
+  first_air_date: z.string().nullish(),
+  air_date: z.string().nullish(),
+  season_number: z.number().int().nonnegative().optional(),
+  episode_number: z.number().int().positive().optional(),
+  overview: z.string().nullish(),
+  tagline: z.string().nullish(),
+  runtime: z.number().int().nonnegative().nullish(),
+  genres: z.array(z.object({ id: z.number(), name: z.string() })).default([]),
+  production_companies: z
+    .array(z.object({ id: z.number(), name: z.string() }))
+    .default([]),
+  vote_average: z.number().nullish(),
+  vote_count: z.number().int().nonnegative().nullish(),
+  poster_path: z.string().nullish(),
+  backdrop_path: z.string().nullish(),
+  still_path: z.string().nullish(),
+  credits: z
+    .object({
+      crew: z
+        .array(z.object({ name: z.string(), job: z.string() }))
+        .default([]),
+      cast: z
+        .array(
+          z.object({
+            name: z.string(),
+            character: z.string().nullish(),
+            order: z.number().int().nonnegative().nullish(),
+          }),
+        )
+        .default([]),
+    })
+    .optional(),
+});
+
 const TMDB_API_URL = 'https://api.themoviedb.org/3/search/movie';
 const ENGLISH_FALLBACK_LANGUAGE = 'en-US';
 const DEFAULT_CACHE_TTL_MS = 15 * 60 * 1000;
@@ -269,6 +321,152 @@ export class TmdbClient {
       ENGLISH_FALLBACK_LANGUAGE,
     );
     return mergeSearchResults(primaryResults, englishResults);
+  }
+
+  async searchTvShows(
+    query: string,
+    year?: number,
+    language = 'it-IT',
+  ): Promise<TmdbMovieSearchResult[]> {
+    if (!query.trim()) throw new Error('A TV series title is required.');
+    const fetchResults = async (locale: string) => {
+      const params = new URLSearchParams({
+        query: query.trim(),
+        language: locale,
+        include_adult: 'false',
+      });
+      if (year !== undefined) params.set('first_air_date_year', String(year));
+      const key = `search:tv:${params}`;
+      const cached = this.cache.get(key, this.now());
+      if (cached !== undefined) return TmdbSearchResultsSchema.parse(cached);
+      const payload = TmdbTvSearchResponseSchema.parse(
+        await this.fetchJson(
+          `https://api.themoviedb.org/3/search/tv?${params}`,
+        ),
+      );
+      const results = payload.results.map((result) =>
+        toSearchResult({
+          ...result,
+          title: result.name,
+          original_title: result.original_name,
+          release_date: result.first_air_date,
+        }),
+      );
+      const now = this.now();
+      this.cache.set(key, results, now, now + this.cacheTtlMs);
+      return results;
+    };
+    const primary = await fetchResults(language);
+    if (
+      language === ENGLISH_FALLBACK_LANGUAGE ||
+      (primary.length > 0 &&
+        primary.every((result) => result.title && result.overview))
+    )
+      return primary;
+    return mergeSearchResults(
+      primary,
+      await fetchResults(ENGLISH_FALLBACK_LANGUAGE),
+    );
+  }
+
+  async getTvShowDetails(
+    showId: number,
+    language = 'it-IT',
+  ): Promise<TmdbMovieDetails> {
+    return this.fetchTvDetails(showId, '', language);
+  }
+
+  async getTvSeasonDetails(
+    showId: number,
+    season: number,
+    language = 'it-IT',
+  ): Promise<TmdbMovieDetails> {
+    if (!Number.isInteger(season) || season < 0 || season > 99)
+      throw new Error('Invalid TV season.');
+    return this.fetchTvDetails(showId, `/season/${season}`, language);
+  }
+
+  async getTvEpisodeDetails(
+    showId: number,
+    season: number,
+    episode: number,
+    language = 'it-IT',
+  ): Promise<TmdbMovieDetails> {
+    if (
+      !Number.isInteger(season) ||
+      season < 0 ||
+      season > 99 ||
+      !Number.isInteger(episode) ||
+      episode < 1 ||
+      episode > 999
+    )
+      throw new Error('Invalid TV episode.');
+    return this.fetchTvDetails(
+      showId,
+      `/season/${season}/episode/${episode}`,
+      language,
+    );
+  }
+
+  private async fetchTvDetails(
+    showId: number,
+    suffix: string,
+    language: string,
+  ): Promise<TmdbMovieDetails> {
+    if (!Number.isSafeInteger(showId) || showId <= 0)
+      throw new Error('A positive TMDB TV show ID is required.');
+    const fetchDetails = async (locale: string) => {
+      const key = `tv:${showId}${suffix}:${locale}`;
+      const cached = this.cache.get(key, this.now());
+      if (cached !== undefined) return TmdbMovieDetailsSchema.parse(cached);
+      const params = new URLSearchParams({
+        language: locale,
+        append_to_response: 'credits',
+      });
+      const response = TmdbTvDetailsResponseSchema.parse(
+        await this.fetchJson(
+          `https://api.themoviedb.org/3/tv/${showId}${suffix}?${params}`,
+        ),
+      );
+      if (!suffix && response.id !== showId)
+        throw new Error('TMDB returned a different TV series.');
+      if (
+        suffix &&
+        !suffix.includes('/episode/') &&
+        response.season_number !== Number(suffix.split('/').at(-1))
+      ) {
+        throw new Error('TMDB returned a different season.');
+      }
+      if (suffix.includes('/episode/')) {
+        const [season, episode] = suffix
+          .split('/')
+          .filter((part) => /^\d+$/.test(part))
+          .map(Number);
+        if (
+          response.season_number !== season ||
+          response.episode_number !== episode
+        )
+          throw new Error('TMDB returned a different episode.');
+      }
+      const details = toMovieDetails({
+        ...response,
+        title: response.name,
+        original_title: response.original_name ?? response.name,
+        release_date: response.air_date ?? response.first_air_date,
+        backdrop_path: response.still_path ?? response.backdrop_path,
+        runtime: response.runtime || null,
+      });
+      const now = this.now();
+      this.cache.set(key, details, now, now + this.cacheTtlMs);
+      return details;
+    };
+    const primary = await fetchDetails(language);
+    if (language === ENGLISH_FALLBACK_LANGUAGE || primary.overview)
+      return primary;
+    return mergeMovieDetails(
+      primary,
+      await fetchDetails(ENGLISH_FALLBACK_LANGUAGE),
+    );
   }
 
   /**

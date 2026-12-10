@@ -1,5 +1,6 @@
 import { lstat, readdir, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
+import { parseEpisodeFilename } from '@reelkeeper/core';
 
 const VIDEO_EXTENSIONS = new Set([
   '.mkv',
@@ -45,7 +46,7 @@ export interface ScannedMovieFolder {
 }
 
 /**
- * Contains one non-recursive scan's entries and occupied paths.
+ * Contains a bounded scan's entries and occupied paths.
  */
 export interface LibraryScanResult {
   /** Loose videos and folders containing at least one video. */
@@ -55,7 +56,7 @@ export interface LibraryScanResult {
 }
 
 /**
- * Scans only the library root and one level inside movie folders.
+ * Scans the root, movie/show folders, and direct season subfolders.
  *
  * Symbolic links are recorded as occupied paths but are not followed or
  * returned as files, preventing the scanner from traversing outside the root.
@@ -102,7 +103,10 @@ export async function scanLibrary(
       continue;
     }
 
-    const folderPath = rootEntry.name;
+    await scanFolder(rootEntry.name, 1);
+  }
+
+  async function scanFolder(folderPath: string, depth: number): Promise<void> {
     const folderEntries = await readdir(join(root, folderPath), {
       withFileTypes: true,
     });
@@ -113,12 +117,13 @@ export async function scanLibrary(
     existingPaths.push(...childPaths);
 
     const videoNames = folderEntries
-      .filter((entry) => entry.isFile() && isVideoFile(entry.name))
+      .filter(
+        (entry) =>
+          entry.isFile() &&
+          isVideoFile(entry.name) &&
+          (depth === 1 || parseEpisodeFilename(`${folderPath}/${entry.name}`)),
+      )
       .map((entry) => entry.name);
-    if (videoNames.length === 0) {
-      continue;
-    }
-
     const fileNames = folderEntries
       .filter((entry) => entry.isFile())
       .map((entry) => entry.name);
@@ -128,12 +133,19 @@ export async function scanLibrary(
         videoNames.some((videoName) => isLinkedCompanion(name, videoName)),
     );
 
-    entries.push({
-      kind: 'existing_folder',
-      folderPath,
-      videoPaths: videoNames.map((name) => `${folderPath}/${name}`),
-      companions: companions.map((name) => `${folderPath}/${name}`),
-    });
+    if (videoNames.length > 0)
+      entries.push({
+        kind: 'existing_folder',
+        folderPath,
+        videoPaths: videoNames.map((name) => `${folderPath}/${name}`),
+        companions: companions.map((name) => `${folderPath}/${name}`),
+      });
+    if (depth < 2) {
+      for (const entry of folderEntries) {
+        if (entry.isDirectory())
+          await scanFolder(`${folderPath}/${entry.name}`, depth + 1);
+      }
+    }
   }
 
   entries.sort((left, right) =>
@@ -163,9 +175,13 @@ function findLinkedCompanions(
 }
 
 function isLinkedCompanion(filename: string, videoFilename: string): boolean {
+  if (isVideoFile(filename)) return false;
   const videoStem = removeExtension(videoFilename).toLocaleLowerCase('en-US');
   return (
-    filename.toLocaleLowerCase('en-US').startsWith(`${videoStem}.`) &&
+    (filename.toLocaleLowerCase('en-US').startsWith(`${videoStem}.`) ||
+      filename.toLocaleLowerCase('en-US').startsWith(`${videoStem}-thumb.`) ||
+      filename.toLocaleLowerCase('en-US').startsWith(`${videoStem}-poster.`) ||
+      filename.toLocaleLowerCase('en-US').startsWith(`${videoStem}-fanart.`)) &&
     filename.toLocaleLowerCase('en-US') !==
       videoFilename.toLocaleLowerCase('en-US')
   );

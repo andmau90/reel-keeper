@@ -254,6 +254,51 @@ a:focus-visible {
   padding: 52px clamp(22px, 5vw, 72px) 72px;
 }
 
+.series-library {
+  margin-bottom: 36px;
+}
+
+.series-card {
+  margin: 18px 0;
+  padding: 20px;
+  border: 1px solid #293342;
+  border-radius: 12px;
+}
+
+.series-heading,
+.series-episode {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.series-heading h3 {
+  margin: 6px 0;
+}
+
+.series-season {
+  padding: 14px 0;
+  border-top: 1px solid #293342;
+}
+
+.series-season summary {
+  cursor: pointer;
+}
+
+.series-episode {
+  padding-top: 16px;
+  flex-wrap: wrap;
+}
+
+.series-episode > div {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.series-episode .card-file {
+  overflow-wrap: anywhere;
+}
+
 .page-heading {
   display: flex;
   align-items: flex-end;

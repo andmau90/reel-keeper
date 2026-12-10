@@ -1,6 +1,6 @@
 # ReelKeeper
 
-ReelKeeper is a self-hosted movie library organizer. It identifies movie files,
+ReelKeeper is a self-hosted movie and TV library organizer. It identifies videos,
 matches metadata, and manages Kodi-compatible metadata files. It does not play
 videos.
 
@@ -83,6 +83,52 @@ The persisted recognition queue
 processes one video at a time and recovers interrupted work after restart.
 When the user accepts a candidate, ReelKeeper can also create the final
 movie folder and move or rename the video and linked metadata/artwork files.
+
+## TV series
+
+Episodes named `Quiet.Signal.S01E02.mkv` or `Quiet Signal - 1x02.mp4` use
+TMDB TV search, not movie search. A premiere year is optional; when omitted,
+the score uses title similarity. Equally ranked series (for example remakes)
+require manual selection even above 90%. Files can be loose, inside a show
+folder, or inside a show/season folder; bare `S01E02.mkv` filenames require a
+named show parent. Specials use season zero (`S00E01`).
+
+Acceptance organizes each episode independently:
+
+```text
+Quiet Signal (2020)/
+  tvshow.nfo
+  poster.jpg
+  fanart.jpg
+  season01-poster.jpg
+  Season 01/
+    season.nfo
+    poster.jpg
+    Quiet Signal (2020) - S01E02.mkv
+    Quiet Signal (2020) - S01E02.nfo
+    Quiet Signal (2020) - S01E02-thumb.jpg
+    Quiet Signal (2020) - S01E02.it.srt
+```
+
+Artwork is downloaded when TMDB supplies it; existing shared NFOs and artwork
+are preserved. Episode NFOs use Kodi's `<episodedetails>` with episode TMDB ID,
+show ID, season/episode numbers, plot, credits and air date. The Library has
+separate movie and TV sections, with expandable seasons and episode details.
+Episodes support the metadata editor and the same strictly-above-90%
+automatic acceptance policy as movies.
+
+Moves, sidecars and metadata for one episode are recorded in a single reversible
+batch. Undo newer episodes first when they depend on shared show/season files.
+Collisions, ambiguous series and invalid episode numbers remain visible for
+review. Multi-episode files such as `S01E01E02` must be split before acceptance;
+date-only and absolute anime numbering are not automatically interpreted.
+
+Migration 007 separates movie and episode TMDB identities and automatically
+requeues previously movie-classified episode filenames at the next scan.
+No video files are deleted by the migration.
+
+## Server and UI
+
 The server exposes health, inbox, and SSE endpoints and listens on
 `127.0.0.1:3000` by default; `REELKEEPER_HOST` and `REELKEEPER_PORT` can
 override that binding. Read endpoints are `GET /api/health`, `GET /api/inbox`,

@@ -1,5 +1,6 @@
 import { parseMovieFilename } from '@reelkeeper/core';
 import { rankMovieCandidates } from '@reelkeeper/core';
+import { parseEpisodeFilename } from '@reelkeeper/core';
 import type {
   MovieCandidate,
   ParsedMovieName,
@@ -18,6 +19,7 @@ export interface MovieSearchProvider {
    * @returns Candidates returned by a metadata provider.
    */
   searchMovies(query: string, year?: number): Promise<MovieCandidate[]>;
+  searchTvShows?(query: string, year?: number): Promise<MovieCandidate[]>;
 }
 
 /**
@@ -36,6 +38,9 @@ export interface MovieRecognitionResult {
     | 'missing_year'
     | 'no_candidates'
     | 'unparseable_filename'
+    | 'multiple_episodes'
+    | 'ambiguous_series'
+    | 'invalid_episode'
     | null;
 }
 
@@ -50,6 +55,57 @@ export async function recognizeMovieFilename(
   filename: string,
   provider: MovieSearchProvider,
 ): Promise<MovieRecognitionResult> {
+  const episode = parseEpisodeFilename(filename);
+  if (episode) {
+    if (episode.episode === 0)
+      return {
+        parsed: episode,
+        candidates: [],
+        status: 'needs_review',
+        reviewReason: 'invalid_episode',
+      };
+    if (!episode.title)
+      return {
+        parsed: null,
+        candidates: [],
+        status: 'needs_review',
+        reviewReason: 'unparseable_filename',
+      };
+    if (episode.multipleEpisodes)
+      return {
+        parsed: episode,
+        candidates: [],
+        status: 'needs_review',
+        reviewReason: 'multiple_episodes',
+      };
+    if (!provider.searchTvShows)
+      throw new Error('TV series search is not configured.');
+    const candidates = rankMovieCandidates(
+      episode,
+      await provider.searchTvShows(episode.title, episode.year ?? undefined),
+    )
+      .map((candidate) => ({
+        ...candidate,
+        score: episode.year === null ? candidate.titleScore : candidate.score,
+      }))
+      .sort((left, right) => right.score - left.score);
+    const ambiguous =
+      candidates.length > 1 && candidates[0]?.score === candidates[1]?.score;
+    const reviewReason =
+      episode.reviewReason === 'ambiguous_year'
+        ? 'ambiguous_year'
+        : !candidates.length
+          ? 'no_candidates'
+          : ambiguous
+            ? 'ambiguous_series'
+            : null;
+    return {
+      parsed: episode,
+      candidates,
+      status: reviewReason ? 'needs_review' : 'candidates_found',
+      reviewReason,
+    };
+  }
   const parsed = parseMovieFilename(filename);
   if (!parsed) {
     return {

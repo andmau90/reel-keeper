@@ -36,11 +36,18 @@ import type {
   LibraryWatcher,
 } from './filesystem/library-watcher.js';
 import { scanLibrary } from './filesystem/library-scanner.js';
+import { listLibrarySeries } from './filesystem/tv-library.js';
+import { resolveSafeLibraryPath } from './filesystem/library-paths.js';
 import type { MovieSearchProvider } from './recognizer.js';
 import type { MovieMetadataWriter } from './filesystem/metadata-writer.js';
+import { EpisodeReviewError } from './filesystem/metadata-writer.js';
 import type { OperationExecutor } from './filesystem/operation-executor.js';
 import { readKodiNfo } from './kodi-nfo.js';
-import { formatMovieFolderName, planMove } from '@reelkeeper/core';
+import {
+  formatMovieFolderName,
+  planMove,
+  parseEpisodeFilename,
+} from '@reelkeeper/core';
 import type { MovieMovePlan } from '@reelkeeper/core';
 
 /**
@@ -59,7 +66,7 @@ export interface ServerOptions {
   searchProvider?: MovieSearchProvider;
   /** Approval-gated writer used by the manual metadata editor. */
   metadataWriter?: Pick<MovieMetadataWriter, 'read' | 'edit'> &
-    Partial<Pick<MovieMetadataWriter, 'refresh'>>;
+    Partial<Pick<MovieMetadataWriter, 'refresh' | 'refreshEpisode'>>;
   /** Reversible operation log used by history and undo endpoints. */
   operationExecutor?: Pick<
     OperationExecutor,
@@ -185,13 +192,15 @@ export function createServer(options: ServerOptions = {}) {
         );
       }
       if (
+        item.acceptedTmdbId !== parsed.data.tmdbId &&
         !item.candidates.some(
           (candidate) => candidate.candidate.id === parsed.data.tmdbId,
         )
       ) {
         return reply.code(400).send(
           ApiErrorResponseSchema.parse({
-            error: 'The TMDB match must be one of this item’s candidates.',
+            error:
+              'The TMDB match must be the saved identity or one of this item’s candidates.',
           }),
         );
       }
@@ -201,15 +210,21 @@ export function createServer(options: ServerOptions = {}) {
         item.videoPath,
       );
       try {
-        const result = await options.metadataWriter.edit(
-          {
-            tmdbId: parsed.data.tmdbId,
-            videoPath: item.videoPath,
-            metadata: parsed.data.metadata,
-            lockedFields: parsed.data.lockedFields,
-          },
-          parsed.data.approved,
-        );
+        const writer = options.metadataWriter;
+        const videoPath = item.videoPath;
+        const edit = () =>
+          writer.edit(
+            {
+              tmdbId: parsed.data.tmdbId,
+              videoPath,
+              metadata: parsed.data.metadata,
+              lockedFields: parsed.data.lockedFields,
+            },
+            parsed.data.approved,
+          );
+        const result = options.inboxEvents
+          ? await options.inboxEvents.withLibraryLock(edit)
+          : await edit();
         const updatedItem = getInboxItem(options.database, item.id);
         if (updatedItem) {
           options.inboxEvents?.publish(updatedItem);
@@ -237,10 +252,16 @@ export function createServer(options: ServerOptions = {}) {
     const folders = await Promise.all(
       scan.entries
         .filter((entry) => entry.kind === 'existing_folder')
+        .filter((entry) =>
+          entry.videoPaths.some((path) => !parseEpisodeFilename(path)),
+        )
         .map(async (entry) => {
+          const videoPaths = entry.videoPaths.filter(
+            (path) => !parseEpisodeFilename(path),
+          );
           const sourcePath =
-            entry.videoPaths.length === 1
-              ? (entry.videoPaths[0] ?? entry.folderPath)
+            videoPaths.length === 1
+              ? (videoPaths[0] ?? entry.folderPath)
               : entry.folderPath;
           const inboxItem = options.database
             ?.prepare<[string], { id: string }>(
@@ -253,11 +274,11 @@ export function createServer(options: ServerOptions = {}) {
           const metadata = await readLibraryMetadata(
             options.libraryRoot!,
             entry.folderPath,
-            entry.videoPaths,
+            videoPaths,
           );
           return {
             folderPath: entry.folderPath,
-            videoPaths: entry.videoPaths,
+            videoPaths,
             companions: entry.companions,
             inboxItemId: inboxItem?.id ?? null,
             posterUrl: posterName
@@ -271,6 +292,7 @@ export function createServer(options: ServerOptions = {}) {
     const looseFiles = await Promise.all(
       scan.entries
         .filter((entry) => entry.kind === 'loose_file')
+        .filter((entry) => !parseEpisodeFilename(entry.sourcePath))
         .map(async (entry) => {
           const inboxItem = options.database
             ?.prepare<[string], { id: string }>(
@@ -304,7 +326,12 @@ export function createServer(options: ServerOptions = {}) {
         }),
     );
 
-    return ApiLibraryResponseSchema.parse({ folders, looseFiles });
+    const series = await listLibrarySeries(
+      options.libraryRoot,
+      options.database,
+      scan,
+    );
+    return ApiLibraryResponseSchema.parse({ folders, looseFiles, series });
   });
 
   server.get<{ Querystring: { folderPath?: string; name?: string } }>(
@@ -323,9 +350,13 @@ export function createServer(options: ServerOptions = {}) {
         !folderPath ||
         !name ||
         (folderPath !== '.' &&
-          (folderPath.includes('\\') ||
-            folderPath.includes('/') ||
-            folderPath === '..')) ||
+          folderPath
+            .split('/')
+            .some(
+              (part) =>
+                !part || part === '.' || part === '..' || /[\\:]/.test(part),
+            )) ||
+        /[\\/]/.test(name) ||
         !/^(?:poster|.+-poster)\.(?:jpe?g|png|webp)$/i.test(name)
       ) {
         return reply
@@ -333,7 +364,10 @@ export function createServer(options: ServerOptions = {}) {
           .send(ApiErrorResponseSchema.parse({ error: 'Artwork not found.' }));
       }
       const root = await realpath(options.libraryRoot);
-      const absolute = resolve(root, folderPath, name);
+      const absolute = await resolveSafeLibraryPath(
+        root,
+        folderPath === '.' ? name : `${folderPath}/${name}`,
+      );
       const fromRoot = relative(root, absolute);
       if (
         fromRoot === '..' ||
@@ -464,22 +498,31 @@ export function createServer(options: ServerOptions = {}) {
         );
       }
 
-      const result = await acceptInboxCandidate(
-        {
-          database: options.database,
-          libraryRoot: options.libraryRoot,
-          metadataWriter: options.metadataWriter,
-          operationExecutor: options.operationExecutor,
-          inboxEvents: options.inboxEvents,
-        },
-        item,
-        parsed.data,
-      );
-      const updatedItem = getInboxItem(options.database, item.id);
-      if (updatedItem) {
-        options.inboxEvents?.publish(updatedItem);
+      try {
+        const result = await acceptInboxCandidate(
+          {
+            database: options.database,
+            libraryRoot: options.libraryRoot,
+            metadataWriter: options.metadataWriter,
+            operationExecutor: options.operationExecutor,
+            inboxEvents: options.inboxEvents,
+          },
+          item,
+          parsed.data,
+        );
+        const updatedItem = getInboxItem(options.database, item.id);
+        if (updatedItem) {
+          options.inboxEvents?.publish(updatedItem);
+        }
+        return result;
+      } catch (error) {
+        if (error instanceof EpisodeReviewError) {
+          return reply
+            .code(409)
+            .send(ApiErrorResponseSchema.parse({ error: error.message }));
+        }
+        throw error;
       }
-      return result;
     },
   );
 
@@ -532,7 +575,13 @@ export function createServer(options: ServerOptions = {}) {
         );
       }
 
-      const result = await options.operationExecutor.undoBatch(batch.id);
+      const undo = options.operationExecutor.undoBatch.bind(
+        options.operationExecutor,
+        batch.id,
+      );
+      const result = options.inboxEvents
+        ? await options.inboxEvents.withLibraryLock(undo)
+        : await undo();
       if (options.database) {
         for (const item of listInboxItems(options.database)) {
           options.inboxEvents?.publish(item);
@@ -623,6 +672,9 @@ function toApiInboxItem(item: InboxItem) {
     status: item.status,
     accepted: item.accepted,
     acceptedTmdbId: item.acceptedTmdbId,
+    mediaType: item.mediaType ?? 'movie',
+    season: item.season ?? null,
+    episode: item.episode ?? null,
     parsedTitle: item.parsedTitle,
     parsedYear: item.parsedYear,
     candidates: item.candidates,
@@ -709,6 +761,33 @@ function escapeRegExp(value: string): string {
  * @returns Metadata and organization results.
  */
 export async function acceptInboxCandidate(
+  ...args: Parameters<typeof acceptInboxCandidateUnlocked>
+) {
+  const [options, item, request] = args;
+  const accept = async () => {
+    const current = getInboxItem(options.database, item.id);
+    if (!current?.videoPath || current.status === 'missing')
+      throw new Error('The video is no longer available for acceptance.');
+    if (parseEpisodeFilename(current.videoPath)) {
+      const info = await lstat(
+        await resolveSafeLibraryPath(options.libraryRoot, current.videoPath),
+      );
+      const signature = JSON.stringify([
+        { path: current.videoPath, size: info.size, mtimeMs: info.mtimeMs },
+      ]);
+      if (signature !== current.fileSignature)
+        throw new EpisodeReviewError(
+          'The episode changed; wait for it to stabilize before acceptance.',
+        );
+    }
+    return acceptInboxCandidateUnlocked(options, current, request);
+  };
+  return options.inboxEvents
+    ? options.inboxEvents.withLibraryLock(accept)
+    : accept();
+}
+
+async function acceptInboxCandidateUnlocked(
   options: {
     database: SqliteDatabase;
     libraryRoot: string;
@@ -731,6 +810,61 @@ export async function acceptInboxCandidate(
   }
   const activity = options.inboxEvents?.beginActivity('saving', item.videoPath);
   try {
+    if (parseEpisodeFilename(item.videoPath)) {
+      if (
+        !options.metadataWriter.refreshEpisode ||
+        !options.operationExecutor
+      ) {
+        throw new Error('TV episode acceptance is not configured.');
+      }
+      const result = await options.metadataWriter.refreshEpisode(
+        {
+          tmdbId: request.tmdbId,
+          videoPath: item.videoPath,
+          replaceArtwork: request.replaceArtwork,
+        },
+        request.approved,
+        request.organize ?? true,
+        () => activity?.update('organizing'),
+      );
+      try {
+        if (result.moved) {
+          const info = await lstat(
+            resolve(options.libraryRoot, result.videoPath),
+          );
+          recordInboxMove(
+            options.database,
+            item,
+            result.batch.batchId,
+            result.videoPath,
+            JSON.stringify([
+              {
+                path: result.videoPath,
+                size: info.size,
+                mtimeMs: info.mtimeMs,
+              },
+            ]),
+          );
+        }
+        return ApiMovieMetadataRefreshResponseSchema.parse({
+          batchId: result.batch.batchId,
+          current: await options.metadataWriter.read(result.videoPath),
+          moveBatchId: null,
+          moveStatus: result.moved ? 'moved' : 'no_op',
+        });
+      } catch (error) {
+        try {
+          await options.operationExecutor.undoBatch(result.batch.batchId);
+        } catch (undoError) {
+          throw new AggregateError(
+            [error, undoError],
+            'Episode acceptance and rollback failed.',
+            { cause: undoError },
+          );
+        }
+        throw error;
+      }
+    }
     const batch = await options.metadataWriter.refresh(
       {
         tmdbId: request.tmdbId,
@@ -783,6 +917,47 @@ export async function acceptInboxCandidate(
   }
 }
 
+function recordInboxMove(
+  database: SqliteDatabase,
+  item: InboxItem,
+  batchId: string,
+  videoPath: string,
+  signature: string,
+): void {
+  database.transaction(() => {
+    database
+      .prepare(
+        `INSERT INTO inbox_move_history
+       (batch_id, inbox_id, previous_source_path, previous_video_path,
+        previous_file_signature, previous_status, previous_stable_intervals)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        batchId,
+        item.id,
+        item.sourcePath,
+        item.videoPath,
+        item.fileSignature,
+        item.status,
+        item.stableIntervals,
+      );
+    database
+      .prepare(
+        `UPDATE inbox_items SET source_path = ?, video_path = ?, file_signature = ?,
+       stable_intervals = 3, status = 'candidates_found', updated_at = ?, last_seen_at = ?
+       WHERE id = ?`,
+      )
+      .run(
+        videoPath,
+        videoPath,
+        signature,
+        new Date().toISOString(),
+        new Date().toISOString(),
+        item.id,
+      );
+  })();
+}
+
 async function organizeInboxItem(
   database: SqliteDatabase,
   libraryRoot: string,
@@ -824,21 +999,10 @@ async function organizeInboxItem(
     return { batchId: null, status: 'review' };
   }
   if (entry.kind === 'loose_file') {
-    const stem = removeVideoExtension(entry.sourcePath);
-    const companions = [
-      ...entry.companions,
-      ...(
-        await Promise.all(
-          [`${stem}-poster.jpg`, `${stem}-fanart.jpg`].map(async (name) =>
-            (await regularFileExists(resolve(libraryRoot, name))) ? name : null,
-          ),
-        )
-      ).filter((name): name is string => name !== null),
-    ];
     plan = planMove({
       kind: 'loose_file',
       sourcePath: entry.sourcePath,
-      companions,
+      companions: entry.companions,
       existingPaths: scan.existingPaths,
       movie: {
         title: candidate.candidate.title,
@@ -978,22 +1142,4 @@ async function organizeInboxItem(
   }
 
   return { batchId: result.batchId, status: 'moved' };
-}
-
-function removeVideoExtension(path: string): string {
-  const name = basename(path);
-  const extension = extname(name);
-  return extension ? name.slice(0, -extension.length) : name;
-}
-
-async function regularFileExists(path: string): Promise<boolean> {
-  try {
-    const info = await lstat(path);
-    return info.isFile() && !info.isSymbolicLink();
-  } catch (error) {
-    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
-      return false;
-    }
-    throw error;
-  }
 }

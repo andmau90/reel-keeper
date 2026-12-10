@@ -1,6 +1,13 @@
 import { lstat, readFile, realpath } from 'node:fs/promises';
 import { extname, resolve } from 'node:path';
 import {
+  parseEpisodeFilename,
+  planEpisodeMove,
+  type MovieMovePlan,
+} from '@reelkeeper/core';
+import { scanLibrary } from './library-scanner.js';
+import { resolveSafeLibraryPath } from './library-paths.js';
+import {
   KodiNfoFieldSchema,
   MovieMetadataEditValuesSchema,
 } from '@reelkeeper/shared';
@@ -17,13 +24,20 @@ import {
 } from '../kodi-nfo.js';
 import type { SqliteDatabase } from '../db/connection.js';
 import type { TmdbClient } from '../tmdb-client.js';
-import type { OperationBatchResult } from './operation-executor.js';
+import type {
+  OperationBatchResult,
+  MetadataFileWrite,
+} from './operation-executor.js';
 import { OperationExecutor } from './operation-executor.js';
 
 const ARTWORK_NAMES = {
   poster: 'poster.jpg',
   fanart: 'fanart.jpg',
 } as const;
+
+export class EpisodeReviewError extends Error {
+  override name = 'EpisodeReviewError';
+}
 
 /**
  * Identifies a movie and the user-approved metadata refresh options.
@@ -217,6 +231,232 @@ export class MovieMetadataWriter {
     return batch;
   }
 
+  async refreshEpisode(
+    request: RefreshMovieMetadataRequest,
+    approved: boolean,
+    organize = true,
+    onOrganizing?: () => void,
+  ): Promise<{
+    batch: OperationBatchResult;
+    videoPath: string;
+    moved: boolean;
+  }> {
+    if (!approved)
+      throw new Error('Explicit approval is required before changing files.');
+    const episode = parseEpisodeFilename(request.videoPath);
+    if (!episode || episode.multipleEpisodes)
+      throw new EpisodeReviewError(
+        'A single S01E01 or 1x01 episode is required; multi-episode files need manual splitting.',
+      );
+    const source = await this.movieNfoPaths(request.videoPath);
+    const videoAbsolute = await resolveSafeLibraryPath(
+      this.libraryRoot,
+      request.videoPath,
+    );
+    const before = await lstat(videoAbsolute);
+    const [show, season, details] = await Promise.all([
+      this.tmdb.getTvShowDetails(request.tmdbId),
+      this.tmdb.getTvSeasonDetails(request.tmdbId, episode.season),
+      this.tmdb.getTvEpisodeDetails(
+        request.tmdbId,
+        episode.season,
+        episode.episode,
+      ),
+    ]);
+    const scan = await scanLibrary(this.libraryRoot);
+    const sourceStem = request.videoPath.slice(
+      0,
+      -extname(request.videoPath).length,
+    );
+    const companions = [
+      ...new Set(scan.entries.flatMap((entry) => entry.companions)),
+    ].filter(
+      (path) =>
+        path.toLowerCase().startsWith(sourceStem.toLowerCase()) &&
+        /^(?:\.|-(?:thumb|poster|fanart)\.)/i.test(
+          path.slice(sourceStem.length),
+        ),
+    );
+    const placement = planEpisodeMove({
+      sourcePath: request.videoPath,
+      companions,
+      existingPaths: scan.existingPaths,
+      title: show.title,
+      year: show.year,
+      season: episode.season,
+      episode: episode.episode,
+    });
+    const plan: MovieMovePlan = organize
+      ? placement
+      : {
+          status: 'no_op',
+          reviewReason: null,
+          requiresApproval: false,
+          operations: [],
+        };
+    if (plan.status === 'review')
+      throw new EpisodeReviewError(
+        `TV episode placement requires review: ${plan.reviewReason}.`,
+      );
+    const targetVideo = organize ? placement.videoPath : request.videoPath;
+    const targetStem = targetVideo.slice(0, -extname(targetVideo).length);
+    const root = await realpath(this.libraryRoot);
+    const state = this.getStoredState(request.videoPath);
+    const locks = [
+      ...new Set([
+        ...(state?.lockedFields ?? []),
+        ...(request.lockedFields ?? []),
+      ]),
+    ];
+    const existing = await readOptionalTextFile(
+      source.nfoAbsolutePath,
+      source.nfoPath,
+    );
+    const writes: MetadataFileWrite[] = [
+      {
+        type: 'write_nfo',
+        path: `${targetStem}.nfo`,
+        content: mergeKodiNfo(existing, toKodiMetadata(details), locks, {
+          root: 'episodedetails',
+          season: episode.season,
+          episode: episode.episode,
+          showTitle: show.title,
+          showId: request.tmdbId,
+        }),
+      },
+    ];
+    const images = new Map<string, Uint8Array>();
+    const addArtwork = async (path: string, image: string | null) => {
+      const absolute = await resolveSafeLibraryPath(root, path);
+      if (
+        image &&
+        (request.replaceArtwork || !(await fileExists(absolute, path)))
+      ) {
+        let content = images.get(image);
+        if (!content) {
+          content = await this.tmdb.downloadArtwork(image, 'w780');
+          images.set(image, content);
+        }
+        writes.push({
+          type: 'write_image',
+          path,
+          content,
+        });
+      }
+    };
+    // Linked source artwork will be moved before writes, so preserve it by default.
+    if (
+      request.replaceArtwork ||
+      !(await fileExists(
+        resolve(root, `${sourceStem}-thumb.jpg`),
+        `${sourceStem}-thumb.jpg`,
+      ))
+    ) {
+      await addArtwork(`${targetStem}-thumb.jpg`, details.backdropPath);
+    }
+    if (organize) {
+      const showNfo = `${placement.seriesFolder}/tvshow.nfo`;
+      const existingShow = await readOptionalTextFile(
+        await resolveSafeLibraryPath(root, showNfo),
+        showNfo,
+      );
+      if (existingShow && readKodiNfo(existingShow).tmdbId !== request.tmdbId) {
+        throw new EpisodeReviewError(
+          'The destination folder belongs to a different TV series.',
+        );
+      }
+      const folderVideos = scan.entries
+        .flatMap((entry) =>
+          entry.kind === 'loose_file' ? [entry.sourcePath] : entry.videoPaths,
+        )
+        .filter((path) => path.startsWith(`${placement.seriesFolder}/`));
+      if (folderVideos.some((path) => !parseEpisodeFilename(path)))
+        throw new EpisodeReviewError(
+          'The destination contains non-episode videos.',
+        );
+      if (!existingShow)
+        writes.push({
+          type: 'write_nfo',
+          path: showNfo,
+          content: mergeKodiNfo(null, toKodiMetadata(show), [], {
+            root: 'tvshow',
+          }),
+        });
+      const seasonNfo = `${placement.seasonFolder}/season.nfo`;
+      if (
+        !(await fileExists(
+          await resolveSafeLibraryPath(root, seasonNfo),
+          seasonNfo,
+        ))
+      ) {
+        writes.push({
+          type: 'write_nfo',
+          path: seasonNfo,
+          content: mergeKodiNfo(null, toKodiMetadata(season), [], {
+            root: 'season',
+            season: episode.season,
+            showTitle: show.title,
+          }),
+        });
+      }
+      await addArtwork(`${placement.seriesFolder}/poster.jpg`, show.posterPath);
+      await addArtwork(
+        `${placement.seriesFolder}/fanart.jpg`,
+        show.backdropPath,
+      );
+      await addArtwork(
+        `${placement.seasonFolder}/poster.jpg`,
+        season.posterPath,
+      );
+      await addArtwork(
+        `${placement.seriesFolder}/season${String(episode.season).padStart(2, '0')}-poster.jpg`,
+        season.posterPath,
+      );
+    }
+    const after = await lstat(videoAbsolute);
+    if (
+      after.isSymbolicLink() ||
+      !after.isFile() ||
+      after.size !== before.size ||
+      after.mtimeMs !== before.mtimeMs
+    ) {
+      throw new EpisodeReviewError(
+        'The episode changed while fetching metadata; wait for it to stabilize.',
+      );
+    }
+    if (plan.operations.length) onOrganizing?.();
+    const batch = await this.executor.applyPlanWithWrites(
+      plan,
+      writes,
+      approved,
+    );
+    try {
+      this.persistState(
+        batch.batchId,
+        request.videoPath,
+        request.tmdbId,
+        locks,
+        targetVideo,
+      );
+    } catch (error) {
+      try {
+        await this.executor.undoBatch(batch.batchId);
+      } catch (undoError) {
+        throw new AggregateError(
+          [error, undoError],
+          'Episode metadata state and rollback failed.',
+          { cause: undoError },
+        );
+      }
+      throw error;
+    }
+    return {
+      batch,
+      videoPath: targetVideo,
+      moved: targetVideo !== request.videoPath,
+    };
+  }
+
   /**
    * Reads current NFO fields and persistent manual locks.
    *
@@ -257,8 +497,15 @@ export class MovieMetadataWriter {
       request.videoPath,
     );
     const existingNfo = await readOptionalTextFile(nfoAbsolutePath, nfoPath);
+    const episode = parseEpisodeFilename(request.videoPath);
     const details = toKodiMetadata(
-      await this.tmdb.getMovieDetails(request.tmdbId),
+      episode
+        ? await this.tmdb.getTvEpisodeDetails(
+            request.tmdbId,
+            episode.season,
+            episode.episode,
+          )
+        : await this.tmdb.getMovieDetails(request.tmdbId),
     );
     const editedFields = new Set<KodiNfoField>(
       KodiNfoFieldSchema.options.filter((field) =>
@@ -268,8 +515,21 @@ export class MovieMetadataWriter {
     const locksForMerge = request.lockedFields.filter(
       (field) => !editedFields.has(field),
     );
-    const merged = mergeKodiNfo(existingNfo, details, locksForMerge);
-    const nfo = applyKodiNfoEdits(merged, parsedEdits);
+    const root = episode ? 'episodedetails' : 'movie';
+    const merged = mergeKodiNfo(
+      existingNfo,
+      details,
+      locksForMerge,
+      episode
+        ? {
+            root,
+            season: episode.season,
+            episode: episode.episode,
+            showId: request.tmdbId,
+          }
+        : {},
+    );
+    const nfo = applyKodiNfoEdits(merged, parsedEdits, root);
     const batch = await this.executor.writeFiles(
       [{ type: 'write_nfo', path: nfoPath, content: nfo }],
       true,
@@ -311,6 +571,13 @@ export class MovieMetadataWriter {
       throw new Error('The configured movie-library root is not a directory.');
     }
     const { folder, videoName } = parseVideoPath(videoPath);
+    let parent = root;
+    for (const segment of folder.split('/').filter(Boolean)) {
+      parent = resolve(parent, segment);
+      const info = await lstat(parent);
+      if (info.isSymbolicLink() || !info.isDirectory())
+        throw new Error(`Unsafe media folder: ${folder}`);
+    }
     const folderPath = resolve(root, folder);
     const folderInfo = await lstat(folderPath);
     if (folderInfo.isSymbolicLink() || !folderInfo.isDirectory()) {
@@ -333,10 +600,10 @@ export class MovieMetadataWriter {
     videoPath: string,
   ): { tmdbId: number; lockedFields: KodiNfoField[] } | undefined {
     const state = this.database
-      .prepare<[string], { tmdb_id: number; locked_fields: string }>(
-        'SELECT tmdb_id, locked_fields FROM movie_metadata_state WHERE video_path = ?',
+      .prepare<[string, string], { tmdb_id: number; locked_fields: string }>(
+        'SELECT tmdb_id, locked_fields FROM movie_metadata_state WHERE video_path = ? AND media_type = ?',
       )
-      .get(videoPath);
+      .get(videoPath, parseEpisodeFilename(videoPath) ? 'episode' : 'movie');
     if (!state) {
       return undefined;
     }
@@ -350,6 +617,7 @@ export class MovieMetadataWriter {
     videoPath: string,
     tmdbId: number,
     lockedFields: readonly KodiNfoField[],
+    currentVideoPath = videoPath,
   ): void {
     const previous = this.database
       .prepare<
@@ -358,9 +626,10 @@ export class MovieMetadataWriter {
           tmdb_id: number;
           locked_fields: string;
           updated_at: string;
+          media_type: string;
         }
       >(
-        `SELECT tmdb_id, locked_fields, updated_at
+        `SELECT tmdb_id, locked_fields, updated_at, media_type
          FROM movie_metadata_state
          WHERE video_path = ?`,
       )
@@ -371,8 +640,8 @@ export class MovieMetadataWriter {
         .prepare(
           `INSERT INTO metadata_state_history
              (batch_id, video_path, previous_tmdb_id,
-              previous_locked_fields, previous_updated_at)
-           VALUES (?, ?, ?, ?, ?)`,
+              previous_locked_fields, previous_updated_at, current_video_path, previous_media_type)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           batchId,
@@ -380,23 +649,30 @@ export class MovieMetadataWriter {
           previous?.tmdb_id ?? null,
           previous?.locked_fields ?? null,
           previous?.updated_at ?? null,
+          currentVideoPath === videoPath ? null : currentVideoPath,
+          previous?.media_type ?? 'movie',
         );
       this.database
         .prepare(
           `INSERT INTO movie_metadata_state
-             (video_path, tmdb_id, locked_fields, updated_at)
-           VALUES (?, ?, ?, ?)
+             (video_path, tmdb_id, locked_fields, updated_at, media_type)
+           VALUES (?, ?, ?, ?, ?)
            ON CONFLICT(video_path) DO UPDATE SET
              tmdb_id = excluded.tmdb_id,
              locked_fields = excluded.locked_fields,
-             updated_at = excluded.updated_at`,
+             updated_at = excluded.updated_at, media_type = excluded.media_type`,
         )
         .run(
-          videoPath,
+          currentVideoPath,
           tmdbId,
           JSON.stringify(lockedFields),
           new Date().toISOString(),
+          parseEpisodeFilename(currentVideoPath) ? 'episode' : 'movie',
         );
+      if (currentVideoPath !== videoPath)
+        this.database
+          .prepare('DELETE FROM movie_metadata_state WHERE video_path = ?')
+          .run(videoPath);
     });
     persist();
   }
@@ -408,7 +684,8 @@ function parseVideoPath(videoPath: string): {
 } {
   const segments = videoPath.split('/');
   if (
-    (segments.length !== 1 && segments.length !== 2) ||
+    segments.length < 1 ||
+    segments.length > 3 ||
     segments.some(
       (segment) =>
         !segment ||
@@ -422,9 +699,8 @@ function parseVideoPath(videoPath: string): {
       'Movie video path must be a loose file or a file directly inside one movie folder.',
     );
   }
-  const folder = segments.length === 2 ? (segments[0] ?? '') : '';
-  const videoName =
-    segments.length === 2 ? (segments[1] ?? '') : (segments[0] ?? '');
+  const folder = segments.slice(0, -1).join('/');
+  const videoName = segments.at(-1) ?? '';
   if (!videoName || !extname(videoName)) {
     throw new Error('Movie video path must include a file extension.');
   }

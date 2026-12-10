@@ -73,6 +73,14 @@ export interface KodiNfoDocument {
   metadata: MovieMetadataValues;
 }
 
+export interface KodiNfoOptions {
+  root?: 'movie' | 'tvshow' | 'season' | 'episodedetails';
+  season?: number;
+  episode?: number;
+  showTitle?: string;
+  showId?: number;
+}
+
 /**
  * Reads editable metadata from a Kodi NFO, defaulting missing values to empty.
  *
@@ -87,14 +95,16 @@ export function readKodiNfo(xml: string | null): KodiNfoDocument {
   );
   return {
     tmdbId:
-      tmdbId && isRecord(tmdbId)
+      positiveInteger(readText(movie['tvshowid'])) ??
+      (tmdbId && isRecord(tmdbId)
         ? positiveInteger(readText(tmdbId['#text']))
-        : null,
+        : null),
     metadata: {
       title: readText(movie['title']),
       originalTitle: readText(movie['originaltitle']),
       year: positiveInteger(readText(movie['year'])),
-      releaseDate: readText(movie['premiered']) || null,
+      releaseDate:
+        readText(movie['aired']) || readText(movie['premiered']) || null,
       plot: readText(movie['plot']),
       tagline: readText(movie['tagline']),
       runtime: positiveInteger(readText(movie['runtime'])),
@@ -125,8 +135,11 @@ export function mergeKodiNfo(
   existingXml: string | null,
   metadata: KodiNfoMetadata,
   lockedFields: readonly KodiNfoField[] = [],
+  options: KodiNfoOptions = {},
 ): string {
-  const movie = existingXml ? parseMovie(existingXml) : {};
+  const movie = existingXml
+    ? parseMovie(existingXml, options.root ?? 'movie')
+    : {};
   const locked = new Set(lockedFields);
 
   setValue(movie, 'title', 'title', metadata.title, locked);
@@ -148,8 +161,19 @@ export function mergeKodiNfo(
   setActors(movie, metadata.actors, locked);
   setRating(movie, metadata, locked);
   setTmdbId(movie, metadata.tmdbId);
+  if (options.season !== undefined)
+    movie[options.root === 'season' ? 'seasonnumber' : 'season'] = String(
+      options.season,
+    );
+  if (options.episode !== undefined) movie['episode'] = String(options.episode);
+  if (options.showTitle) movie['showtitle'] = options.showTitle;
+  if (options.showId) movie['tvshowid'] = String(options.showId);
+  if (options.root === 'episodedetails') {
+    if (movie['premiered']) movie['aired'] = movie['premiered'];
+    else delete movie['aired'];
+  }
 
-  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n${builder.build({ movie })}`;
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n${builder.build({ [options.root ?? 'movie']: movie })}`;
 }
 
 /**
@@ -163,8 +187,9 @@ export function mergeKodiNfo(
 export function applyKodiNfoEdits(
   xml: string,
   edits: MovieMetadataEditValues,
+  root: NonNullable<KodiNfoOptions['root']> = 'movie',
 ): string {
-  const movie = parseMovie(xml);
+  const movie = parseMovie(xml, root);
   setEditedValue(movie, 'title', edits.title);
   setEditedValue(movie, 'originaltitle', edits.originalTitle);
   setEditedValue(movie, 'year', edits.year);
@@ -188,10 +213,17 @@ export function applyKodiNfoEdits(
       delete movie['actor'];
     }
   }
-  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n${builder.build({ movie })}`;
+  if (root === 'episodedetails') {
+    if (movie['premiered']) movie['aired'] = movie['premiered'];
+    else delete movie['aired'];
+  }
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n${builder.build({ [root]: movie })}`;
 }
 
-function parseMovie(xml: string): Record<string, unknown> {
+function parseMovie(
+  xml: string,
+  expectedRoot?: string,
+): Record<string, unknown> {
   const validation = XMLValidator.validate(xml);
   if (validation !== true) {
     throw new Error(
@@ -200,10 +232,24 @@ function parseMovie(xml: string): Record<string, unknown> {
   }
 
   const parsed: unknown = parser.parse(xml);
-  if (!isRecord(parsed) || !isRecord(parsed['movie'])) {
-    throw new Error('The existing Kodi NFO must have a <movie> root element.');
+  if (!isRecord(parsed)) {
+    throw new Error(
+      'The existing Kodi NFO must have a supported root element.',
+    );
   }
-  return parsed['movie'];
+  if (expectedRoot) {
+    if (!isRecord(parsed[expectedRoot]))
+      throw new Error(
+        `The existing Kodi NFO must have a <${expectedRoot}> root element.`,
+      );
+    return parsed[expectedRoot];
+  }
+  for (const root of ['movie', 'tvshow', 'season', 'episodedetails']) {
+    if (isRecord(parsed[root])) return parsed[root];
+  }
+  throw new Error(
+    'The existing Kodi NFO must have a movie, tvshow, season or episodedetails root element.',
+  );
 }
 
 function setEditedValue(

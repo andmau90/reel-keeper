@@ -72,6 +72,9 @@ export const ApiInboxItemSchema = z.object({
   status: InboxStatusSchema,
   accepted: z.boolean(),
   acceptedTmdbId: z.number().int().positive().nullable(),
+  mediaType: z.enum(['movie', 'episode']).default('movie'),
+  season: z.number().int().nonnegative().nullable().default(null),
+  episode: z.number().int().nonnegative().nullable().default(null),
   parsedTitle: z.string().nullable(),
   parsedYear: z.number().int().nullable(),
   candidates: z.array(ScoredMovieCandidateSchema),
@@ -127,8 +130,35 @@ export const ApiLibraryLooseFileSchema = z.object({
 export const ApiLibraryResponseSchema = z.object({
   folders: z.array(ApiLibraryFolderSchema),
   looseFiles: z.array(ApiLibraryLooseFileSchema),
+  series: z
+    .array(
+      z.object({
+        key: z.string().min(1),
+        title: z.string().min(1),
+        year: z.number().int().nullable(),
+        posterUrl: z.string().nullable(),
+        seasons: z.array(
+          z.object({
+            season: z.number().int().nonnegative(),
+            episodes: z.array(
+              z.object({
+                episode: z.number().int().nonnegative(),
+                videoPath: z.string().min(1),
+                inboxItemId: z.string().uuid().nullable(),
+                accepted: z.boolean(),
+                title: z.string().nullable(),
+              }),
+            ),
+          }),
+        ),
+      }),
+    )
+    .default([]),
 });
 
+export type ApiLibrarySeries = z.infer<
+  typeof ApiLibraryResponseSchema
+>['series'][number];
 /**
  * Represents a scanned movie folder and its inbox association.
  */

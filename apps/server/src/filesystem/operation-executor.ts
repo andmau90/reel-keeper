@@ -58,6 +58,12 @@ interface OperationSummary {
   to: string;
 }
 
+export interface MetadataFileWrite {
+  type: 'write_nfo' | 'write_image';
+  path: string;
+  content: string | Uint8Array;
+}
+
 /**
  * Describes the result of applying one approved plan.
  */
@@ -126,11 +132,7 @@ export class OperationExecutor {
    * @throws If approval is absent, paths conflict, or a write fails.
    */
   async writeFiles(
-    writes: Array<{
-      type: 'write_nfo' | 'write_image';
-      path: string;
-      content: string | Uint8Array;
-    }>,
+    writes: MetadataFileWrite[],
     approved: boolean,
   ): Promise<OperationBatchResult> {
     if (!approved) {
@@ -145,6 +147,25 @@ export class OperationExecutor {
       content: write.content,
     }));
     return this.executeOperations(operations);
+  }
+
+  async applyPlanWithWrites(
+    plan: MovieMovePlan,
+    writes: MetadataFileWrite[],
+    approved: boolean,
+  ): Promise<OperationBatchResult> {
+    if (!approved)
+      throw new Error('Explicit approval is required before changing files.');
+    if (plan.status === 'review')
+      throw new Error(`Placement requires review: ${plan.reviewReason}`);
+    return this.executeOperations([
+      ...plan.operations,
+      ...writes.map((write): ExecutableWrite => ({
+        type: write.type,
+        to: write.path,
+        content: write.content,
+      })),
+    ]);
   }
 
   /**
@@ -389,8 +410,8 @@ export class OperationExecutor {
     batchId: string,
   ): Promise<{ batchId: string; status: 'undone' }> {
     const batch = this.database
-      .prepare<[string], { status: string }>(
-        'SELECT status FROM operation_batches WHERE id = ?',
+      .prepare<[string], { status: string; created_at: string }>(
+        'SELECT status, created_at FROM operation_batches WHERE id = ?',
       )
       .get(batchId);
     if (!batch) {
@@ -413,6 +434,49 @@ export class OperationExecutor {
          ORDER BY sequence DESC`,
       )
       .all(batchId);
+
+    const episodeState = this.database
+      .prepare<[string], { path: string }>(
+        `SELECT COALESCE(current_video_path, video_path) AS path
+       FROM metadata_state_history WHERE batch_id = ?`,
+      )
+      .get(batchId);
+    if (episodeState) {
+      const affectedFolders = operations.flatMap((operation) => {
+        if (operation.type === 'mkdir') return [operation.destination_path];
+        if (
+          !operation.backup_exists &&
+          /^(?:[^/]+\/(?:tvshow\.nfo|poster\.jpg|fanart\.jpg|season\d+-poster\.jpg)|[^/]+\/Season \d+\/(?:season\.nfo|poster\.jpg))$/i.test(
+            operation.destination_path,
+          )
+        ) {
+          return [
+            operation.destination_path.slice(
+              0,
+              operation.destination_path.lastIndexOf('/'),
+            ),
+          ];
+        }
+        return [];
+      });
+      for (const folder of affectedFolders) {
+        const dependent = this.database.prepare<
+          [string, string, string, string],
+          { video_path: string }
+        >(
+          `SELECT video_path FROM movie_metadata_state
+           WHERE media_type = 'episode' AND video_path != ? AND updated_at >= ?
+             AND substr(video_path, 1, length(?) + 1) = ? || '/' LIMIT 1`,
+        );
+        if (
+          dependent.get(episodeState.path, batch.created_at, folder, folder)
+        ) {
+          throw new Error(
+            'Undo newer episodes before removing shared series or season metadata.',
+          );
+        }
+      }
+    }
 
     this.database
       .prepare(
@@ -674,12 +738,13 @@ export class OperationExecutor {
       previous_locked_fields: string | null;
       previous_updated_at: string | null;
       current_video_path: string | null;
+      previous_media_type: string;
     }
 
     const backup = this.database
       .prepare<[string], MetadataStateBackup>(
         `SELECT video_path, previous_tmdb_id, previous_locked_fields,
-                previous_updated_at, current_video_path
+                previous_updated_at, current_video_path, previous_media_type
          FROM metadata_state_history
          WHERE batch_id = ?`,
       )
@@ -706,18 +771,19 @@ export class OperationExecutor {
         this.database
           .prepare(
             `INSERT INTO movie_metadata_state
-               (video_path, tmdb_id, locked_fields, updated_at)
-             VALUES (?, ?, ?, ?)
+               (video_path, tmdb_id, locked_fields, updated_at, media_type)
+             VALUES (?, ?, ?, ?, ?)
              ON CONFLICT(video_path) DO UPDATE SET
                tmdb_id = excluded.tmdb_id,
                locked_fields = excluded.locked_fields,
-               updated_at = excluded.updated_at`,
+               updated_at = excluded.updated_at, media_type = excluded.media_type`,
           )
           .run(
             backup.video_path,
             backup.previous_tmdb_id,
             backup.previous_locked_fields,
             backup.previous_updated_at,
+            backup.previous_media_type,
           );
       }
       this.database
@@ -907,7 +973,7 @@ function validateRelativePath(relativePath: string): string[] {
   if (
     !relativePath ||
     relativePath.includes('\\') ||
-    segments.length > 2 ||
+    segments.length > 3 ||
     segments.some(
       (segment) =>
         !segment ||
@@ -969,8 +1035,14 @@ function validateOperationShape(operation: ExecutableOperation): void {
     if (operation.from) {
       throw new Error('Directory creation cannot have a source path.');
     }
-    if (operation.to.includes('/')) {
-      throw new Error('Movie folders must be directly under the library root.');
+    const folders = operation.to.split('/');
+    if (
+      folders.length > 2 ||
+      (folders.length === 2 && !/^Season \d{2}$/i.test(folders[1] ?? ''))
+    ) {
+      throw new Error(
+        'Only movie/show folders and direct season folders can be created.',
+      );
     }
     validateRelativePath(operation.to);
     return;

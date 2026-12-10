@@ -16,6 +16,7 @@ import {
   type ApiHistoryBatch,
   type ApiLibraryFolder,
   type ApiLibraryLooseFile,
+  type ApiLibrarySeries,
   type KodiNfoField,
   type MovieMetadataEditValues,
   type MovieMetadataValues,
@@ -42,6 +43,7 @@ export function App() {
   const [items, setItems] = useState<ApiInboxItem[]>([]);
   const [folders, setFolders] = useState<ApiLibraryFolder[]>([]);
   const [looseFiles, setLooseFiles] = useState<ApiLibraryLooseFile[]>([]);
+  const [series, setSeries] = useState<ApiLibrarySeries[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isRematching, setIsRematching] = useState(false);
   const [acceptingCandidateId, setAcceptingCandidateId] = useState<
@@ -78,6 +80,7 @@ export function App() {
         setItems(inbox.items);
         setFolders(library.folders);
         setLooseFiles(library.looseFiles);
+        setSeries(library.series);
         setError(null);
       })
       .catch((requestError: unknown) => {
@@ -158,11 +161,33 @@ export function App() {
       );
       setFolders(library.folders);
       setLooseFiles(library.looseFiles);
+      setSeries(library.series);
       setError(null);
     } catch (requestError) {
       setError(errorMessage(requestError));
     }
   };
+
+  useEffect(() => {
+    if (route.page !== 'library') return;
+    let active = true;
+    const timer = window.setTimeout(() => {
+      requestJson('/api/library', ApiLibraryResponseSchema)
+        .then((library) => {
+          if (!active) return;
+          setFolders(library.folders);
+          setLooseFiles(library.looseFiles);
+          setSeries(library.series);
+        })
+        .catch((requestError: unknown) => {
+          if (active) setError(errorMessage(requestError));
+        });
+    }, 350);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [items, route.page]);
 
   const rematch = async (item: ApiInboxItem) => {
     setIsRematching(true);
@@ -184,7 +209,9 @@ export function App() {
   const acceptCandidate = async (item: ApiInboxItem, tmdbId: number) => {
     if (
       !window.confirm(
-        'Accetto questo abbinamento, creo NFO e locandine e sposto il film nella cartella dedicata?',
+        item.mediaType === 'episode'
+          ? 'Accetto questa serie, creo NFO e immagini e organizzo l’episodio nella cartella della stagione?'
+          : 'Accetto questo abbinamento, creo NFO e locandine e sposto il film nella cartella dedicata?',
       )
     ) {
       return;
@@ -211,6 +238,7 @@ export function App() {
         setItems(inbox.items);
         setFolders(library.folders);
         setLooseFiles(library.looseFiles);
+        setSeries(library.series);
       });
       setError(null);
       navigate(
@@ -361,6 +389,7 @@ export function App() {
             <LibraryPage
               folders={folders}
               looseFiles={looseFiles}
+              series={series}
               isLoading={isLoading}
               onOpen={(id) =>
                 navigate(`/inbox/${encodeURIComponent(id)}?from=library`)
@@ -425,7 +454,7 @@ function InboxPage({
       ) : visibleItems.length === 0 ? (
         <EmptyState
           title="La tua inbox è vuota"
-          description="I nuovi film appariranno qui dopo che il file sarà stabile."
+          description="Film ed episodi appariranno qui dopo che il file sarà stabile."
         />
       ) : (
         <div className="inbox-list">
@@ -445,6 +474,8 @@ function InboxPage({
               <span className="inbox-row-main">
                 <span className="row-title">
                   {item.parsedTitle ?? item.sourcePath}
+                  {item.mediaType === 'episode' &&
+                    ` · ${formatEpisode(item.season, item.episode)}`}
                 </span>
                 <span className="row-subtitle">{item.sourcePath}</span>
               </span>
@@ -468,12 +499,14 @@ function InboxPage({
 function LibraryPage({
   folders,
   looseFiles,
+  series,
   isLoading,
   onOpen,
   onRefresh,
 }: {
   folders: ApiLibraryFolder[];
   looseFiles: ApiLibraryLooseFile[];
+  series: ApiLibrarySeries[];
   isLoading: boolean;
   onOpen: (id: string) => void;
   onRefresh: () => void;
@@ -483,7 +516,7 @@ function LibraryPage({
       <PageHeading
         eyebrow="ARCHIVIO"
         title="Libreria"
-        description="Cartelle film già presenti nella directory selezionata."
+        description="Film e serie TV, raggruppate per stagione ed episodio."
       >
         <button className="button secondary" onClick={onRefresh} type="button">
           <span aria-hidden="true">↻</span>
@@ -493,103 +526,181 @@ function LibraryPage({
 
       {isLoading ? (
         <LoadingState />
-      ) : folders.length === 0 && looseFiles.length === 0 ? (
+      ) : folders.length === 0 &&
+        looseFiles.length === 0 &&
+        series.length === 0 ? (
         <EmptyState
-          title="Nessun film in libreria"
+          title="Nessun video in libreria"
           description="Le cartelle con file video appariranno qui."
         />
       ) : (
-        <div className="library-grid">
-          {looseFiles.map((file) => (
-            <article
-              className="library-card loose-file-card"
-              key={file.videoPath}
-            >
-              <div className="poster-placeholder">
-                {file.posterUrl ? (
-                  <img className="library-poster" src={file.posterUrl} alt="" />
-                ) : (
-                  <span className="poster-symbol" aria-hidden="true">
-                    ◈
-                  </span>
-                )}
-                <span className="poster-year">FILE LIBERO</span>
-              </div>
-              <div className="library-card-content">
-                <span className="card-kicker">VIDEO ALLA RADICE</span>
-                <h2>{file.title || file.videoPath}</h2>
-                <p className="card-file">{file.videoPath}</p>
-                {file.plot && <p className="card-plot">{file.plot}</p>}
-                <div className="card-footer">
-                  <span>{file.companions.length} file associati</span>
-                  {file.inboxItemId ? (
-                    <button
-                      aria-label={`Apri ${file.videoPath}`}
-                      className="icon-button"
-                      onClick={() => {
-                        const itemId = file.inboxItemId;
-                        if (itemId) {
-                          onOpen(itemId);
-                        }
-                      }}
-                      type="button"
-                    >
-                      ›
-                    </button>
+        <>
+          {series.length > 0 && (
+            <section className="series-library" aria-label="Serie TV">
+              <h2>Serie TV</h2>
+              {series.map((show) => (
+                <article className="series-card" key={show.key}>
+                  <div className="series-heading">
+                    {show.posterUrl && (
+                      <img
+                        className="candidate-poster"
+                        src={show.posterUrl}
+                        alt=""
+                      />
+                    )}
+                    <div>
+                      <span className="card-kicker">SERIE TV</span>
+                      <h3>
+                        {show.title}
+                        {show.year ? ` (${show.year})` : ''}
+                      </h3>
+                      <p className="muted-copy">
+                        {show.seasons.length}{' '}
+                        {show.seasons.length === 1 ? 'stagione' : 'stagioni'} ·{' '}
+                        {show.seasons.reduce(
+                          (total, season) => total + season.episodes.length,
+                          0,
+                        )}{' '}
+                        episodi
+                      </p>
+                    </div>
+                  </div>
+                  {show.seasons.map((season) => (
+                    <details key={season.season} className="series-season">
+                      <summary>
+                        {season.season === 0
+                          ? 'Speciali'
+                          : `Stagione ${season.season}`}{' '}
+                        · {season.episodes.length}{' '}
+                        {season.episodes.length === 1 ? 'episodio' : 'episodi'}
+                      </summary>
+                      {season.episodes.map((episode) => (
+                        <div className="series-episode" key={episode.videoPath}>
+                          <div>
+                            <strong>
+                              {formatEpisode(season.season, episode.episode)}
+                              {episode.title ? ` · ${episode.title}` : ''}
+                            </strong>
+                            <p className="card-file">{episode.videoPath}</p>
+                          </div>
+                          <span className="pending-label">
+                            {episode.accepted ? 'Abbinato' : 'Da verificare'}
+                          </span>
+                          {episode.inboxItemId && (
+                            <button
+                              className="button secondary"
+                              type="button"
+                              onClick={() => onOpen(episode.inboxItemId!)}
+                            >
+                              Apri episodio{' '}
+                              {formatEpisode(season.season, episode.episode)}
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </details>
+                  ))}
+                </article>
+              ))}
+            </section>
+          )}
+          {(folders.length > 0 || looseFiles.length > 0) && <h2>Film</h2>}
+          <div className="library-grid">
+            {looseFiles.map((file) => (
+              <article
+                className="library-card loose-file-card"
+                key={file.videoPath}
+              >
+                <div className="poster-placeholder">
+                  {file.posterUrl ? (
+                    <img
+                      className="library-poster"
+                      src={file.posterUrl}
+                      alt=""
+                    />
                   ) : (
-                    <span className="pending-label">Non in inbox</span>
+                    <span className="poster-symbol" aria-hidden="true">
+                      ◈
+                    </span>
                   )}
+                  <span className="poster-year">FILE LIBERO</span>
                 </div>
-              </div>
-            </article>
-          ))}
-          {folders.map((folder) => (
-            <article className="library-card" key={folder.folderPath}>
-              <div className="poster-placeholder">
-                {folder.posterUrl ? (
-                  <img
-                    className="library-poster"
-                    src={folder.posterUrl}
-                    alt=""
-                  />
-                ) : (
-                  <span className="poster-symbol" aria-hidden="true">
-                    ◈
-                  </span>
-                )}
-                <span className="poster-year">
-                  {folder.videoPaths.length} VIDEO
-                </span>
-              </div>
-              <div className="library-card-content">
-                <span className="card-kicker">CARTELLA FILM</span>
-                <h2>{folder.title || folder.folderPath}</h2>
-                <p className="card-file">{folder.videoPaths[0]}</p>
-                {folder.plot && <p className="card-plot">{folder.plot}</p>}
-                <div className="card-footer">
-                  <span>{folder.companions.length} file associati</span>
-                  {folder.inboxItemId !== null ? (
-                    <button
-                      aria-label={`Apri ${folder.folderPath}`}
-                      className="icon-button"
-                      onClick={() => {
-                        const itemId = folder.inboxItemId;
-                        if (itemId) {
-                          onOpen(itemId);
-                        }
-                      }}
-                      type="button"
-                    >
-                      ›
-                    </button>
+                <div className="library-card-content">
+                  <span className="card-kicker">VIDEO ALLA RADICE</span>
+                  <h2>{file.title || file.videoPath}</h2>
+                  <p className="card-file">{file.videoPath}</p>
+                  {file.plot && <p className="card-plot">{file.plot}</p>}
+                  <div className="card-footer">
+                    <span>{file.companions.length} file associati</span>
+                    {file.inboxItemId ? (
+                      <button
+                        aria-label={`Apri ${file.videoPath}`}
+                        className="icon-button"
+                        onClick={() => {
+                          const itemId = file.inboxItemId;
+                          if (itemId) {
+                            onOpen(itemId);
+                          }
+                        }}
+                        type="button"
+                      >
+                        ›
+                      </button>
+                    ) : (
+                      <span className="pending-label">Non in inbox</span>
+                    )}
+                  </div>
+                </div>
+              </article>
+            ))}
+            {folders.map((folder) => (
+              <article className="library-card" key={folder.folderPath}>
+                <div className="poster-placeholder">
+                  {folder.posterUrl ? (
+                    <img
+                      className="library-poster"
+                      src={folder.posterUrl}
+                      alt=""
+                    />
                   ) : (
-                    <span className="pending-label">In scansione</span>
+                    <span className="poster-symbol" aria-hidden="true">
+                      ◈
+                    </span>
                   )}
+                  <span className="poster-year">
+                    {folder.videoPaths.length} VIDEO
+                  </span>
                 </div>
-              </div>
-            </article>
-          ))}
-        </div>
+                <div className="library-card-content">
+                  <span className="card-kicker">CARTELLA FILM</span>
+                  <h2>{folder.title || folder.folderPath}</h2>
+                  <p className="card-file">{folder.videoPaths[0]}</p>
+                  {folder.plot && <p className="card-plot">{folder.plot}</p>}
+                  <div className="card-footer">
+                    <span>{folder.companions.length} file associati</span>
+                    {folder.inboxItemId !== null ? (
+                      <button
+                        aria-label={`Apri ${folder.folderPath}`}
+                        className="icon-button"
+                        onClick={() => {
+                          const itemId = folder.inboxItemId;
+                          if (itemId) {
+                            onOpen(itemId);
+                          }
+                        }}
+                        type="button"
+                      >
+                        ›
+                      </button>
+                    ) : (
+                      <span className="pending-label">In scansione</span>
+                    )}
+                  </div>
+                </div>
+              </article>
+            ))}
+          </div>
+        </>
       )}
     </section>
   );
@@ -637,8 +748,17 @@ function DetailPage({
       </button>
       <div className="detail-heading">
         <div>
-          <span className="page-eyebrow">DETTAGLIO FILM</span>
+          <span className="page-eyebrow">
+            {item.mediaType === 'episode'
+              ? 'DETTAGLIO EPISODIO'
+              : 'DETTAGLIO FILM'}
+          </span>
           <h1>{item.parsedTitle ?? item.sourcePath}</h1>
+          {item.mediaType === 'episode' && (
+            <p className="muted-copy">
+              Serie TV · {formatEpisode(item.season, item.episode)}
+            </p>
+          )}
           <p className="detail-file">{item.videoPath ?? item.sourcePath}</p>
         </div>
         <div className="detail-actions">
@@ -774,7 +894,7 @@ function DetailPage({
             <p className="inline-error">{item.errorMessage}</p>
           )}
           <p className="safety-note">
-            Sopra il 90% il film viene organizzato automaticamente con NFO e
+            Sopra il 90% il video viene organizzato automaticamente con NFO e
             locandine. Le operazioni sono registrate nella Cronologia.
           </p>
         </aside>
@@ -935,6 +1055,8 @@ function MetadataEditor({
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [isDirty, setIsDirty] = useState(false);
+  const defaultTmdbId =
+    item.acceptedTmdbId ?? item.candidates[0]?.candidate.id ?? null;
 
   useEffect(() => {
     let active = true;
@@ -949,13 +1071,7 @@ function MetadataEditor({
         setCurrent(response.metadata);
         setForm(metadataToForm(response.metadata));
         setLockedFields(response.lockedFields);
-        setTmdbId(
-          item.candidates.find(
-            (candidate) => candidate.candidate.id === response.tmdbId,
-          )?.candidate.id ??
-            item.candidates[0]?.candidate.id ??
-            null,
-        );
+        setTmdbId(response.tmdbId ?? defaultTmdbId);
       })
       .catch((requestError: unknown) => {
         if (active) {
@@ -971,7 +1087,7 @@ function MetadataEditor({
     return () => {
       active = false;
     };
-  }, [item]);
+  }, [item.id, item.videoPath, defaultTmdbId]);
 
   const changeField = (field: keyof MetadataFormState, value: string) => {
     setForm((currentForm) =>
@@ -1092,6 +1208,14 @@ function MetadataEditor({
           }}
         >
           <option value="">Seleziona un candidato</option>
+          {tmdbId !== null &&
+            !item.candidates.some(
+              ({ candidate }) => candidate.id === tmdbId,
+            ) && (
+              <option value={tmdbId}>
+                Abbinamento salvato (TMDB {tmdbId})
+              </option>
+            )}
           {item.candidates.map(({ candidate }) => (
             <option key={candidate.id} value={candidate.id}>
               {candidate.title}
@@ -1490,13 +1614,17 @@ function upsertItem(items: ApiInboxItem[], item: ApiInboxItem): ApiInboxItem[] {
   return items.map((current) => (current.id === item.id ? item : current));
 }
 
+function formatEpisode(season: number | null, episode: number | null): string {
+  return `S${String(season ?? '?').padStart(2, '0')}E${String(episode ?? '?').padStart(2, '0')}`;
+}
+
 function activityLabel(
   phase: ApiActivity['operations'][number]['phase'],
 ): string {
   const labels = {
-    analyzing: 'Analisi del film',
+    analyzing: 'Analisi del video',
     saving: 'Salvataggio metadati e locandine',
-    organizing: 'Organizzazione nella cartella del film',
+    organizing: 'Organizzazione di file e cartelle',
   };
   return labels[phase];
 }
@@ -1521,6 +1649,12 @@ function reviewReasonLabel(reason: string): string {
     multiple_videos: 'La cartella contiene più video e richiede una selezione.',
     no_candidates: 'TMDB non ha restituito risultati.',
     unparseable_filename: 'Il nome del file non è stato riconosciuto.',
+    multiple_episodes:
+      'Il file contiene più episodi: separalo in file singoli prima di organizzarlo.',
+    ambiguous_series:
+      'Più serie hanno lo stesso punteggio. Seleziona quella corretta.',
+    invalid_episode:
+      'Il numero di episodio non è valido: usa S01E01; per gli speciali usa S00E01.',
   };
   return labels[reason] ?? 'Questo elemento richiede una verifica manuale.';
 }

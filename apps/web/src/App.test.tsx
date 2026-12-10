@@ -12,6 +12,7 @@ import type {
   ApiHistoryBatch,
   ApiInboxItem,
   ApiLibraryFolder,
+  ApiLibrarySeries,
   ApiMovieMetadataResponse,
 } from '@reelkeeper/shared';
 import { App } from './App.js';
@@ -24,6 +25,9 @@ const inboxItem: ApiInboxItem = {
   status: 'candidates_found',
   accepted: false,
   acceptedTmdbId: null,
+  mediaType: 'movie',
+  season: null,
+  episode: null,
   parsedTitle: 'Amber Coast',
   parsedYear: 2004,
   candidates: [
@@ -69,15 +73,21 @@ const movieMetadata: ApiMovieMetadataResponse = {
 function mockApi(
   rematchResponse: ApiInboxItem = inboxItem,
   historyBatches: ApiHistoryBatch[] = [],
+  series: ApiLibrarySeries[] = [],
+  initialItem: ApiInboxItem = inboxItem,
 ): ReturnType<typeof vi.fn> {
   const fetchMock = vi.fn(
     async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (url === '/api/inbox') {
-        return jsonResponse({ items: [inboxItem] });
+        return jsonResponse({ items: [initialItem] });
       }
       if (url === '/api/library') {
-        return jsonResponse({ folders: [libraryFolder], looseFiles: [] });
+        return jsonResponse({
+          folders: [libraryFolder],
+          looseFiles: [],
+          series,
+        });
       }
       if (url === '/api/history') {
         return jsonResponse({ batches: historyBatches });
@@ -149,9 +159,9 @@ describe('App', () => {
     act(() => stream.onopen?.());
     expect(header.getByText('In attesa di nuovi file')).toBeInTheDocument();
     for (const [phase, label] of [
-      ['analyzing', 'Analisi del film'],
+      ['analyzing', 'Analisi del video'],
       ['saving', 'Salvataggio metadati e locandine'],
-      ['organizing', 'Organizzazione nella cartella del film'],
+      ['organizing', 'Organizzazione di file e cartelle'],
     ]) {
       act(() => {
         stream.dispatchEvent(
@@ -192,6 +202,92 @@ describe('App', () => {
     ).toBeInTheDocument();
     expect(await screen.findByText('Amber Coast')).toBeInTheDocument();
     expect(screen.getByText('Da verificare')).toBeInTheDocument();
+  });
+
+  it('retains the saved TMDB identity in the editor even when search candidates no longer include it', async () => {
+    const saved: ApiInboxItem = {
+      ...inboxItem,
+      accepted: true,
+      acceptedTmdbId: 33,
+      candidates: [
+        {
+          ...inboxItem.candidates[0]!,
+          candidate: { id: 44, title: 'Different match', year: 2005 },
+        },
+      ],
+    };
+    mockApi(saved, [], [], saved);
+    window.history.pushState({}, '', `/inbox/${itemId}`);
+    render(<App />);
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Modifica metadati' }),
+    );
+    expect(
+      await screen.findByRole('option', {
+        name: 'Abbinamento salvato (TMDB 33)',
+      }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('combobox', { name: 'Abbinamento TMDB' }),
+    ).toHaveValue('33');
+  });
+
+  it('browses series and seasons and opens the episode detail separately from movies', async () => {
+    const episode: ApiInboxItem = {
+      ...inboxItem,
+      mediaType: 'episode',
+      season: 1,
+      episode: 2,
+      parsedTitle: 'Quiet Signal',
+      sourcePath:
+        'Quiet Signal (2020)/Season 01/Quiet Signal (2020) - S01E02.mkv',
+      videoPath:
+        'Quiet Signal (2020)/Season 01/Quiet Signal (2020) - S01E02.mkv',
+    };
+    mockApi(
+      episode,
+      [],
+      [
+        {
+          key: 'quiet-signal',
+          title: 'Quiet Signal',
+          year: 2020,
+          posterUrl: null,
+          seasons: [
+            {
+              season: 1,
+              episodes: [
+                {
+                  episode: 2,
+                  title: 'Second episode',
+                  videoPath: episode.videoPath!,
+                  inboxItemId: itemId,
+                  accepted: true,
+                },
+              ],
+            },
+          ],
+        },
+      ],
+      episode,
+    );
+    render(<App />);
+    expect(
+      await screen.findByText('Quiet Signal · S01E02'),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Libreria' }));
+    expect(
+      await screen.findByRole('heading', { name: 'Quiet Signal (2020)' }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('heading', { name: 'Film', exact: true }),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Stagione 1 · 1 episodio'));
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Apri episodio S01E02' }),
+    );
+    expect(await screen.findByText('DETTAGLIO EPISODIO')).toBeInTheDocument();
+    expect(screen.getByText('Serie TV · S01E02')).toBeInTheDocument();
   });
 
   it('opens a library detail and replaces candidates after rematch', async () => {

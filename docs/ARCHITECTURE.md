@@ -2,9 +2,9 @@
 
 ## Purpose
 
-ReelKeeper is a self-hosted library organizer for movie files. It:
+ReelKeeper is a self-hosted library organizer for movies and TV episodes. It:
 
-- scans a shallow, flat movie-library structure;
+- scans movie/show folders and their direct season subfolders;
 - parses names and queries TMDB for candidates;
 - keeps recognition results in a persistent review inbox;
 - prepares deterministic move/rename plans;
@@ -14,6 +14,40 @@ ReelKeeper is a self-hosted library organizer for movie files. It:
 ReelKeeper does not play videos. After stable-file recognition, a best-candidate
 score strictly greater than 90% authorizes automatic metadata writes and movie
 organization through the same acceptance flow used by the API.
+
+## TV pipeline
+
+The core episode parser recognizes `S01E01` and `1x01`, including season-zero
+specials. Parent show folders provide the title for bare episode filenames.
+The scanner is bounded to three video path segments (`Show/Season/video`) and
+never follows symbolic links. Every episode has its own inbox row; multi-video
+movie folders remain ambiguous rather than being split into guessed movies.
+
+Recognition routes episodes to `/search/tv`. TV search and show/season/episode
+detail caches are namespaced separately from movie caches and retain Italian /
+English fallback. Without a filename year, TV ranking uses title similarity;
+equal top scores require review. Multi-episode files and episode zero require
+review rather than being treated as movies.
+
+`refreshEpisode` uses the pure episode placement planner plus the existing
+executor to create shared directories, move one episode and sidecars, and write
+metadata in a single rollback-capable batch. It writes Kodi `tvshow.nfo`,
+`episodedetails` NFOs, season metadata, show/season posters, fanart and episode
+thumbnails where available. Existing shared NFOs/artwork are retained, and
+episode field locks and unknown XML survive refresh/edit. Series are grouped
+with numerically ordered seasons/episodes in the API and Library UI.
+
+`movie_metadata_state` is retained as a legacy table name, but migration 007 adds
+`media_type` to distinguish movie IDs from TV show IDs. Metadata undo snapshots
+also retain this type. Episode NFO `uniqueid` values identify the TMDB episode;
+the acceptance state and `tvshowid` identify its show. Old episode-shaped inbox
+rows are invalidated on scan when their persisted recognition type is `movie`.
+
+The event bus serializes scans and acceptance/edit/undo filesystem changes so
+manual actions cannot race the watcher into creating duplicate episode rows.
+Undo refuses to remove shared show/season files when newer accepted episodes
+still depend on them; undo dependent episodes first. Every acceptance failure
+is explicit, and automatic failures remain in the Inbox without polling retries.
 
 ## Workspace layout
 

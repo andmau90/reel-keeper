@@ -54,8 +54,11 @@ Response `200`:
 }
 ```
 
-`sourcePath` is either a loose video filename or a direct movie-folder path.
-`videoPath` is `null` for multi-video folders.
+`sourcePath` is a relative video path, or a folder path for ambiguous movie
+layouts. `videoPath` is `null` for multi-video movie folders. TV episodes are
+tracked individually, including multiple episodes in the same folder.
+`mediaType` is `movie` or `episode`; `season` and `episode` are nullable numbers
+(zero seasons denote specials). Episode zero is flagged for review.
 
 Inbox statuses:
 
@@ -69,9 +72,9 @@ Inbox statuses:
 | `error`            | recognition failed; see `errorMessage`        |
 | `missing`          | source disappeared from the latest scan       |
 
-`accepted` is `true` when the persisted TMDB match is still present among the
-item's candidates. `acceptedTmdbId` contains that candidate ID, or `null`
-otherwise.
+`accepted` means an identity of the correct media type is persisted for this
+video. `acceptedTmdbId` is the movie ID or TV show ID, independent of the current
+candidate list. TMDB movie and TV IDs are separate namespaces.
 
 ### `GET /api/inbox/:id`
 
@@ -134,6 +137,15 @@ movie folder and moves or renames the video, NFO, and linked sidecars/artwork.
 `moveStatus` is `no_op` when the layout is already correct and `review` when a
 collision or ambiguous layout prevents the move.
 
+For TV episodes, the candidate ID identifies a **show**, not an episode.
+TMDB show, season, and episode details are fetched before files change.
+Acceptance creates/reuses `Show (Year)/Season NN`, moves only the selected
+episode and linked sidecars, and writes episode/show/season NFOs and artwork.
+All these operations share `batchId`; `moveBatchId` is `null` and undoing
+`batchId` reverses the complete episode acceptance. Existing shared show and
+season metadata is retained. With `organize: false`, only the episode NFO and
+thumbnail are refreshed in place. Multi-episode files cannot be accepted.
+
 The candidate and video availability rules are the same as the manual metadata
 endpoint.
 
@@ -144,7 +156,8 @@ Candidate objects now also include `overview`, `posterPath`, and
 
 ### `GET /api/library`
 
-Returns direct movie folders and loose root videos found by the shallow library scan.
+Returns movie folders, loose movie videos and grouped TV series. The bounded
+scan includes direct show/season subfolders without following symlinks.
 
 Response shape:
 
@@ -169,6 +182,28 @@ Response shape:
       "posterUrl": "/api/library/artwork?folderPath=.&name=Loose.Movie.2024-poster.jpg",
       "title": "Loose Movie",
       "plot": "Localized plot"
+    }
+  ],
+  "series": [
+    {
+      "key": "quiet signal:2020",
+      "title": "Quiet Signal",
+      "year": 2020,
+      "posterUrl": null,
+      "seasons": [
+        {
+          "season": 1,
+          "episodes": [
+            {
+              "episode": 2,
+              "videoPath": "Quiet Signal (2020)/Season 01/Quiet Signal (2020) - S01E02.mkv",
+              "inboxItemId": "uuid",
+              "accepted": true,
+              "title": "Episode title"
+            }
+          ]
+        }
+      ]
     }
   ]
 }
@@ -354,7 +389,7 @@ data: {"operations":[{"id":"<uuid>","phase":"saving","path":"Movie.2004.mkv"}]}
 ```
 
 Phases are `analyzing` (recognition or rematching), `saving` (metadata and
-artwork), and `organizing` (movie folder placement). Paths are relative to the
+artwork), and `organizing` (movie or episode folder placement). Paths are relative to the
 library root. An empty `operations` array means idle. Concurrent operations are
 tracked independently and removed on completion or failure. Activity is
 transient, not persisted history. The header displays the current phase and

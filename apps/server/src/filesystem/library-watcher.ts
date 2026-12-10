@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { lstat } from 'node:fs/promises';
-import { basename, resolve } from 'node:path';
+import { resolve } from 'node:path';
 import type { ScoredMovieCandidate } from '@reelkeeper/core';
+import { parseEpisodeFilename } from '@reelkeeper/core';
 import { ScoredMovieCandidateSchema } from '@reelkeeper/shared';
 import { z } from 'zod';
 import type { SqliteDatabase } from '../db/connection.js';
@@ -29,6 +30,7 @@ interface InboxRow {
   stable_intervals: number;
   last_sampled_at: number;
   status: InboxStatus;
+  media_type: 'movie' | 'episode';
 }
 
 interface ObservedFile {
@@ -60,6 +62,9 @@ export interface InboxItem {
   lastSeenAt: string;
   accepted: boolean;
   acceptedTmdbId: number | null;
+  mediaType?: 'movie' | 'episode';
+  season?: number | null;
+  episode?: number | null;
 }
 
 /**
@@ -205,6 +210,16 @@ export class LibraryWatcher {
 
   private async scanAndRecord(): Promise<void> {
     await this.acceptancePromise;
+    if (this.inboxEvents) {
+      await this.inboxEvents.withLibraryLock(() =>
+        this.scanAndRecordUnlocked(),
+      );
+    } else {
+      await this.scanAndRecordUnlocked();
+    }
+  }
+
+  private async scanAndRecordUnlocked(): Promise<void> {
     const scan = await scanLibrary(this.libraryRoot);
     const root = resolve(this.libraryRoot);
     const observations: ObservedFile[] = [];
@@ -220,15 +235,26 @@ export class LibraryWatcher {
         continue;
       }
 
+      const episodes = entry.videoPaths.filter((path) =>
+        parseEpisodeFilename(path),
+      );
+      for (const path of episodes) {
+        const observation = await observeVideo(root, path, [path]);
+        if (observation) observations.push(observation);
+      }
+      const moviePaths = entry.videoPaths.filter(
+        (path) => !parseEpisodeFilename(path),
+      );
+      if (!moviePaths.length) continue;
       const sourcePath =
-        entry.videoPaths.length === 1
-          ? (entry.videoPaths[0] ?? entry.folderPath)
+        moviePaths.length === 1
+          ? (moviePaths[0] ?? entry.folderPath)
           : entry.folderPath;
       const observation = await observeVideo(
         root,
         sourcePath,
-        entry.videoPaths,
-        entry.videoPaths.length === 1 ? sourcePath : null,
+        moviePaths,
+        moviePaths.length === 1 ? sourcePath : null,
       );
       if (observation) {
         observations.push(observation);
@@ -267,12 +293,17 @@ export class LibraryWatcher {
   ): void {
     const existing = this.database
       .prepare<[string], InboxRow>(
-        `SELECT id, source_path, video_path, file_signature,
+        `SELECT id, source_path, video_path, file_signature, media_type,
                 stable_intervals, last_sampled_at, status
          FROM inbox_items WHERE source_path = ?`,
       )
       .get(observation.sourcePath);
 
+    const mediaType = parseEpisodeFilename(
+      observation.videoPath ?? observation.sourcePath,
+    )
+      ? 'episode'
+      : 'movie';
     if (!existing) {
       const id = randomUUID();
       this.database
@@ -280,8 +311,8 @@ export class LibraryWatcher {
           `INSERT INTO inbox_items (
              id, source_path, video_path, file_signature, stable_intervals,
              last_sampled_at, status, candidates, created_at, updated_at,
-             last_seen_at
-           ) VALUES (?, ?, ?, ?, 0, ?, 'observing', '[]', ?, ?, ?)`,
+             last_seen_at, media_type
+           ) VALUES (?, ?, ?, ?, 0, ?, 'observing', '[]', ?, ?, ?, ?)`,
         )
         .run(
           id,
@@ -292,6 +323,7 @@ export class LibraryWatcher {
           now,
           now,
           now,
+          mediaType,
         );
       this.publishInboxItem(id);
       return;
@@ -299,12 +331,13 @@ export class LibraryWatcher {
 
     if (
       existing.file_signature !== observation.signature ||
+      existing.media_type !== mediaType ||
       existing.status === 'missing'
     ) {
       this.database
         .prepare(
           `UPDATE inbox_items
-           SET video_path = ?, file_signature = ?, stable_intervals = 0,
+           SET video_path = ?, file_signature = ?, media_type = ?, stable_intervals = 0,
                last_sampled_at = ?,
                status = 'observing', parsed_title = NULL, parsed_year = NULL,
                candidates = '[]', review_reason = NULL, error_message = NULL,
@@ -314,6 +347,7 @@ export class LibraryWatcher {
         .run(
           observation.videoPath,
           observation.signature,
+          mediaType,
           sampledAt,
           now,
           now,
@@ -481,7 +515,7 @@ export class LibraryWatcher {
       }
 
       const recognition = await recognizeMovieFilename(
-        basename(item.video_path),
+        item.video_path,
         this.provider,
       );
       const finalSignature = await signatureForVideo(
@@ -642,10 +676,7 @@ export async function rematchInboxItem(
     );
   }
 
-  const recognition = await recognizeMovieFilename(
-    basename(item.videoPath),
-    provider,
-  );
+  const recognition = await recognizeMovieFilename(item.videoPath, provider);
   const after = await signatureForVideo(root, item.videoPath);
   if (after !== before) {
     throw new InboxRematchError(
@@ -706,24 +737,24 @@ const INBOX_ITEM_SELECT = `SELECT id, source_path AS sourcePath,
                            FROM inbox_items`;
 
 function toInboxItem(row: RawInboxItem, database: SqliteDatabase): InboxItem {
+  const episode = parseEpisodeFilename(row.videoPath ?? row.sourcePath);
   const candidates = parseCandidates(row.candidates);
   const state = row.videoPath
     ? database
-        .prepare<[string], { tmdb_id: number }>(
-          'SELECT tmdb_id FROM movie_metadata_state WHERE video_path = ?',
+        .prepare<[string, string], { tmdb_id: number }>(
+          'SELECT tmdb_id FROM movie_metadata_state WHERE video_path = ? AND media_type = ?',
         )
-        .get(row.videoPath)
+        .get(row.videoPath, episode ? 'episode' : 'movie')
     : undefined;
-  const acceptedTmdbId =
-    state &&
-    candidates.some((candidate) => candidate.candidate.id === state.tmdb_id)
-      ? state.tmdb_id
-      : null;
+  const acceptedTmdbId = state?.tmdb_id ?? null;
   return {
     ...row,
     candidates,
     accepted: acceptedTmdbId !== null,
     acceptedTmdbId,
+    mediaType: episode ? 'episode' : 'movie',
+    season: episode?.season ?? null,
+    episode: episode?.episode ?? null,
   };
 }
 
@@ -780,7 +811,7 @@ function parseCandidates(serialized: string): ScoredMovieCandidate[] {
 function validateVideoPath(videoPath: string): string[] {
   const segments = videoPath.split('/');
   if (
-    segments.length > 2 ||
+    segments.length > 3 ||
     segments.some(
       (segment) =>
         !segment ||

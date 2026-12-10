@@ -16,6 +16,21 @@ export class InboxEventBus {
     string,
     ApiActivity['operations'][number]
   >();
+  private libraryWork: Promise<void> = Promise.resolve();
+
+  async withLibraryLock<T>(work: () => Promise<T>): Promise<T> {
+    const previous = this.libraryWork;
+    let release!: () => void;
+    this.libraryWork = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await previous;
+    try {
+      return await work();
+    } finally {
+      release();
+    }
+  }
 
   getActivity(): ApiActivity {
     return { operations: [...this.operations.values()] };
