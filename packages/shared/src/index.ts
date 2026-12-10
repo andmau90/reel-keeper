@@ -12,6 +12,25 @@ export const ApiHealthResponseSchema = z.object({
  */
 export type ApiHealthResponse = z.infer<typeof ApiHealthResponseSchema>;
 
+export const ActivityPhaseSchema = z.enum([
+  'analyzing',
+  'saving',
+  'organizing',
+]);
+
+export const ApiActivitySchema = z.object({
+  operations: z.array(
+    z.object({
+      id: z.string().uuid(),
+      phase: ActivityPhaseSchema,
+      path: z.string().min(1),
+    }),
+  ),
+});
+
+export type ApiActivity = z.infer<typeof ApiActivitySchema>;
+export type ActivityPhase = z.infer<typeof ActivityPhaseSchema>;
+
 /**
  * Validates states returned by the persistent recognition inbox.
  */
@@ -34,6 +53,9 @@ export const ScoredMovieCandidateSchema = z.object({
     title: z.string().min(1),
     originalTitle: z.string().nullish().optional(),
     year: z.number().int().nullish().optional(),
+    overview: z.string().optional(),
+    posterPath: z.string().nullable().optional(),
+    backdropPath: z.string().nullable().optional(),
   }),
   titleScore: z.number().min(0).max(100),
   score: z.number().min(0).max(100),
@@ -48,6 +70,8 @@ export const ApiInboxItemSchema = z.object({
   sourcePath: z.string().min(1),
   videoPath: z.string().min(1).nullable(),
   status: InboxStatusSchema,
+  accepted: z.boolean(),
+  acceptedTmdbId: z.number().int().positive().nullable(),
   parsedTitle: z.string().nullable(),
   parsedYear: z.number().int().nullable(),
   candidates: z.array(ScoredMovieCandidateSchema),
@@ -83,6 +107,18 @@ export const ApiLibraryFolderSchema = z.object({
   videoPaths: z.array(z.string().min(1)).min(1),
   companions: z.array(z.string().min(1)),
   inboxItemId: z.string().uuid().nullable(),
+  posterUrl: z.string().nullable().optional(),
+  title: z.string().nullable().optional(),
+  plot: z.string().nullable().optional(),
+});
+
+export const ApiLibraryLooseFileSchema = z.object({
+  videoPath: z.string().min(1),
+  companions: z.array(z.string().min(1)),
+  inboxItemId: z.string().uuid().nullable(),
+  posterUrl: z.string().nullable(),
+  title: z.string().nullable(),
+  plot: z.string().nullable(),
 });
 
 /**
@@ -90,12 +126,18 @@ export const ApiLibraryFolderSchema = z.object({
  */
 export const ApiLibraryResponseSchema = z.object({
   folders: z.array(ApiLibraryFolderSchema),
+  looseFiles: z.array(ApiLibraryLooseFileSchema),
 });
 
 /**
  * Represents a scanned movie folder and its inbox association.
  */
 export type ApiLibraryFolder = z.infer<typeof ApiLibraryFolderSchema>;
+
+/**
+ * Represents one loose video file at the movie-library root.
+ */
+export type ApiLibraryLooseFile = z.infer<typeof ApiLibraryLooseFileSchema>;
 
 /**
  * Represents the API library response.
@@ -193,6 +235,25 @@ export const ApiMovieMetadataEditResponseSchema = z.object({
 });
 
 /**
+ * Validates an approved request to accept a TMDB match and create metadata/artwork.
+ */
+export const ApiMovieMetadataRefreshRequestSchema = z.object({
+  tmdbId: z.number().int().positive(),
+  replaceArtwork: z.boolean().optional(),
+  organize: z.boolean().optional(),
+  approved: z.literal(true),
+});
+
+/**
+ * Represents the result of accepting a TMDB match and refreshing metadata.
+ */
+export const ApiMovieMetadataRefreshResponseSchema =
+  ApiMovieMetadataEditResponseSchema.extend({
+    moveBatchId: z.string().uuid().nullable().optional(),
+    moveStatus: z.enum(['moved', 'no_op', 'review']).optional(),
+  });
+
+/**
  * Represents editable metadata values.
  */
 export type MovieMetadataValues = z.infer<typeof MovieMetadataValuesSchema>;
@@ -222,6 +283,12 @@ export type ApiMovieMetadataEditRequest = z.infer<
  */
 export type ApiMovieMetadataEditResponse = z.infer<
   typeof ApiMovieMetadataEditResponseSchema
+>;
+export type ApiMovieMetadataRefreshRequest = z.infer<
+  typeof ApiMovieMetadataRefreshRequestSchema
+>;
+export type ApiMovieMetadataRefreshResponse = z.infer<
+  typeof ApiMovieMetadataRefreshResponseSchema
 >;
 
 const OperationStatusSchema = z.enum([

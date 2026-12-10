@@ -130,7 +130,8 @@ export class MovieMetadataWriter {
     }
 
     const details = await this.tmdb.getMovieDetails(request.tmdbId);
-    const nfoPath = `${folder}/${videoStem(videoName)}.nfo`;
+    const nfoName = `${videoStem(videoName)}.nfo`;
+    const nfoPath = folder ? `${folder}/${nfoName}` : nfoName;
     const nfoAbsolutePath = resolve(folderPath, `${videoStem(videoName)}.nfo`);
     const existingNfo = await readOptionalTextFile(nfoAbsolutePath, nfoPath);
     const storedState = this.getStoredState(request.videoPath);
@@ -149,10 +150,13 @@ export class MovieMetadataWriter {
 
     const replaceArtwork = request.replaceArtwork ?? false;
     if (details.posterPath) {
-      const path = `${folder}/${ARTWORK_NAMES.poster}`;
+      const posterName = folder
+        ? ARTWORK_NAMES.poster
+        : `${videoStem(videoName)}-poster.jpg`;
+      const path = folder ? `${folder}/${posterName}` : posterName;
       if (
         replaceArtwork ||
-        !(await fileExists(resolve(folderPath, ARTWORK_NAMES.poster), path))
+        !(await fileExists(resolve(folderPath, posterName), path))
       ) {
         writes.push({
           type: 'write_image',
@@ -162,10 +166,13 @@ export class MovieMetadataWriter {
       }
     }
     if (details.backdropPath) {
-      const path = `${folder}/${ARTWORK_NAMES.fanart}`;
+      const fanartName = folder
+        ? ARTWORK_NAMES.fanart
+        : `${videoStem(videoName)}-fanart.jpg`;
+      const path = folder ? `${folder}/${fanartName}` : fanartName;
       if (
         replaceArtwork ||
-        !(await fileExists(resolve(folderPath, ARTWORK_NAMES.fanart), path))
+        !(await fileExists(resolve(folderPath, fanartName), path))
       ) {
         writes.push({
           type: 'write_image',
@@ -178,7 +185,36 @@ export class MovieMetadataWriter {
       }
     }
 
-    return this.executor.writeFiles(writes, approved);
+    const batch = await this.executor.writeFiles(writes, approved);
+    const lockedFields = [
+      ...new Set([
+        ...(storedState?.lockedFields ?? []),
+        ...(request.lockedFields ?? []),
+      ]),
+    ];
+    try {
+      this.persistState(
+        batch.batchId,
+        request.videoPath,
+        request.tmdbId,
+        lockedFields,
+      );
+    } catch (error) {
+      try {
+        await this.executor.undoBatch(batch.batchId);
+      } catch (undoError) {
+        throw new AggregateError(
+          [error, undoError],
+          'Metadata acceptance could not be saved and the write could not be undone.',
+          { cause: undoError },
+        );
+      }
+      throw new Error(
+        'Metadata acceptance could not be saved; the NFO and artwork writes were undone.',
+        { cause: error },
+      );
+    }
+    return batch;
   }
 
   /**
@@ -240,22 +276,12 @@ export class MovieMetadataWriter {
     );
 
     try {
-      this.database
-        .prepare(
-          `INSERT INTO movie_metadata_state
-             (video_path, tmdb_id, locked_fields, updated_at)
-           VALUES (?, ?, ?, ?)
-           ON CONFLICT(video_path) DO UPDATE SET
-             tmdb_id = excluded.tmdb_id,
-             locked_fields = excluded.locked_fields,
-             updated_at = excluded.updated_at`,
-        )
-        .run(
-          request.videoPath,
-          request.tmdbId,
-          JSON.stringify(request.lockedFields),
-          new Date().toISOString(),
-        );
+      this.persistState(
+        batch.batchId,
+        request.videoPath,
+        request.tmdbId,
+        request.lockedFields,
+      );
     } catch (error) {
       try {
         await this.executor.undoBatch(batch.batchId);
@@ -298,7 +324,7 @@ export class MovieMetadataWriter {
     }
     const nfoName = `${videoStem(videoName)}.nfo`;
     return {
-      nfoPath: `${folder}/${nfoName}`,
+      nfoPath: folder ? `${folder}/${nfoName}` : nfoName,
       nfoAbsolutePath: resolve(folderPath, nfoName),
     };
   }
@@ -318,6 +344,62 @@ export class MovieMetadataWriter {
     const parsedFields = KodiNfoFieldSchema.array().parse(lockedFields);
     return { tmdbId: state.tmdb_id, lockedFields: parsedFields };
   }
+
+  private persistState(
+    batchId: string,
+    videoPath: string,
+    tmdbId: number,
+    lockedFields: readonly KodiNfoField[],
+  ): void {
+    const previous = this.database
+      .prepare<
+        [string],
+        {
+          tmdb_id: number;
+          locked_fields: string;
+          updated_at: string;
+        }
+      >(
+        `SELECT tmdb_id, locked_fields, updated_at
+         FROM movie_metadata_state
+         WHERE video_path = ?`,
+      )
+      .get(videoPath);
+
+    const persist = this.database.transaction(() => {
+      this.database
+        .prepare(
+          `INSERT INTO metadata_state_history
+             (batch_id, video_path, previous_tmdb_id,
+              previous_locked_fields, previous_updated_at)
+           VALUES (?, ?, ?, ?, ?)`,
+        )
+        .run(
+          batchId,
+          videoPath,
+          previous?.tmdb_id ?? null,
+          previous?.locked_fields ?? null,
+          previous?.updated_at ?? null,
+        );
+      this.database
+        .prepare(
+          `INSERT INTO movie_metadata_state
+             (video_path, tmdb_id, locked_fields, updated_at)
+           VALUES (?, ?, ?, ?)
+           ON CONFLICT(video_path) DO UPDATE SET
+             tmdb_id = excluded.tmdb_id,
+             locked_fields = excluded.locked_fields,
+             updated_at = excluded.updated_at`,
+        )
+        .run(
+          videoPath,
+          tmdbId,
+          JSON.stringify(lockedFields),
+          new Date().toISOString(),
+        );
+    });
+    persist();
+  }
 }
 
 function parseVideoPath(videoPath: string): {
@@ -326,7 +408,7 @@ function parseVideoPath(videoPath: string): {
 } {
   const segments = videoPath.split('/');
   if (
-    segments.length !== 2 ||
+    (segments.length !== 1 && segments.length !== 2) ||
     segments.some(
       (segment) =>
         !segment ||
@@ -337,11 +419,13 @@ function parseVideoPath(videoPath: string): {
     )
   ) {
     throw new Error(
-      'Movie video path must be a file directly inside one movie folder.',
+      'Movie video path must be a loose file or a file directly inside one movie folder.',
     );
   }
-  const [folder, videoName] = segments;
-  if (!folder || !videoName || !extname(videoName)) {
+  const folder = segments.length === 2 ? (segments[0] ?? '') : '';
+  const videoName =
+    segments.length === 2 ? (segments[1] ?? '') : (segments[0] ?? '');
+  if (!videoName || !extname(videoName)) {
     throw new Error('Movie video path must include a file extension.');
   }
   return { folder, videoName };

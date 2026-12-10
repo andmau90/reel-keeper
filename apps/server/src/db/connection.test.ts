@@ -22,6 +22,8 @@ describe('openDatabase', () => {
           { version: '002' },
           { version: '003' },
           { version: '004' },
+          { version: '005' },
+          { version: '006' },
         ]);
         expect(
           firstConnection
@@ -47,7 +49,7 @@ describe('openDatabase', () => {
           secondConnection
             .prepare('SELECT COUNT(*) AS count FROM schema_migrations')
             .get(),
-        ).toEqual({ count: 4 });
+        ).toEqual({ count: 6 });
       } finally {
         secondConnection.close();
       }

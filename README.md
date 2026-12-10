@@ -38,13 +38,16 @@ pnpm plan:dry-run
 
 The test command type-checks and builds the workspace before running Vitest.
 Package tests are kept beside their source files.
+Start the API with automatic compilation and restart using `pnpm dev:server`.
+This also rebuilds changes in the shared and core packages.
 Start the web development server with
 `pnpm --filter @reelkeeper/web exec vite`; it proxies `/api` requests to
 `http://127.0.0.1:3000` by default. Set `REELKEEPER_API_TARGET` to use a
 different local API address.
 The dry-run command reads `apps/server/examples/loose-file.json` and prints a
-placement plan without changing files. All planned filesystem changes require
-manual approval; conflicts and ambiguous layouts produce a review result.
+placement plan without changing files. Plans require manual approval or the
+server's above-90% automatic acceptance policy; conflicts and ambiguous layouts
+produce a review result.
 
 For local development, copy `.env.example` to `.env` in the workspace root and
 set `TMDB_ACCESS_TOKEN`, `REELKEEPER_DATA_DIR`, and `MOVIE_LIBRARY_ROOT` to
@@ -71,9 +74,15 @@ The watcher polls the library and persists inbox items in SQLite. By default it
 checks every 5 seconds and requires 3 consecutive unchanged size/mtime samples
 (about 15 seconds) before running TMDB recognition. These timings can be changed
 with `WATCHER_POLL_INTERVAL_SECONDS` and `WATCHER_STABILITY_SECONDS`. Recognition
-stores candidates for review and never moves or renames files; folders with
-multiple videos are marked for manual review. The persisted recognition queue
+automatically accepts the highest-ranked candidate when its score is strictly
+greater than 90%, creating NFO/artwork and organizing the movie into its folder.
+Existing pending recognized items are also checked. Scores of 90% or lower and
+folders with multiple videos remain for manual review. Conflicts or write
+failures are shown in the Inbox and are not retried on every poll.
+The persisted recognition queue
 processes one video at a time and recovers interrupted work after restart.
+When the user accepts a candidate, ReelKeeper can also create the final
+movie folder and move or rename the video and linked metadata/artwork files.
 The server exposes health, inbox, and SSE endpoints and listens on
 `127.0.0.1:3000` by default; `REELKEEPER_HOST` and `REELKEEPER_PORT` can
 override that binding. Read endpoints are `GET /api/health`, `GET /api/inbox`,

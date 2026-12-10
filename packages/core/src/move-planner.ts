@@ -282,6 +282,23 @@ function planCompanionTargets(
 
     const companionName = basename(companion);
     const companionLower = companionName.toLocaleLowerCase('en-US');
+    const looseArtworkMatch = companionLower.match(
+      /^(.+)-(poster|fanart)\.(jpe?g|png|webp)$/i,
+    );
+    if (
+      looseArtworkMatch &&
+      looseArtworkMatch[1]?.toLocaleLowerCase('en-US') === videoStemLower
+    ) {
+      const artworkName =
+        looseArtworkMatch[2]?.toLocaleLowerCase('en-US') === 'poster'
+          ? `poster.${looseArtworkMatch[3]?.toLowerCase() ?? 'jpg'}`
+          : `fanart.${looseArtworkMatch[3]?.toLowerCase() ?? 'jpg'}`;
+      result.push({
+        from: companion,
+        to: `${targetFolder}/${artworkName}`,
+      });
+      continue;
+    }
     const suffix = companionName.slice(videoStem.length);
     if (
       !companionLower.startsWith(videoStemLower) ||

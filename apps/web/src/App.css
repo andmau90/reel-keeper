@@ -225,6 +225,27 @@ a:focus-visible {
 
 .topbar-status {
   color: #8290a1;
+  min-width: 0;
+  max-width: 65%;
+}
+
+.topbar-activity {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.activity-file {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+}
+
+.status-dot.busy {
+  background: #e8ba65;
+  box-shadow: 0 0 10px rgb(232 186 101 / 40%);
 }
 
 .page-content {
@@ -432,6 +453,13 @@ a:focus-visible {
   content: '';
 }
 
+.library-poster {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 22%;
+}
+
 .poster-symbol {
   color: #9ab870;
   font-size: 49px;
@@ -465,6 +493,18 @@ a:focus-visible {
   font-weight: 630;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.card-plot {
+  display: -webkit-box;
+  overflow: hidden;
+  min-height: 34px;
+  margin: 7px 0 10px;
+  color: #96a1b0;
+  font-size: 11px;
+  line-height: 1.55;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
 .card-file {
@@ -629,10 +669,25 @@ a:focus-visible {
 .candidate-row {
   display: grid;
   min-height: 73px;
-  grid-template-columns: 30px minmax(0, 1fr) 92px;
+  grid-template-columns: 30px 54px minmax(0, 1fr) 92px auto;
   align-items: center;
   gap: 12px;
   border-top: 1px solid #252f3c;
+}
+
+.candidate-poster,
+.candidate-poster-placeholder {
+  width: 54px;
+  height: 72px;
+  border-radius: 6px;
+  object-fit: cover;
+}
+
+.candidate-poster-placeholder {
+  display: grid;
+  place-items: center;
+  background: #1b2633;
+  color: #6f7c8d;
 }
 
 .candidate-rank {
@@ -661,6 +716,33 @@ a:focus-visible {
   font-size: 10px;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.candidate-overview {
+  display: -webkit-box;
+  overflow: hidden;
+  max-width: 680px;
+  margin: 0;
+  color: #96a1b0;
+  font-size: 10px;
+  line-height: 1.45;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.candidate-accept {
+  min-width: 76px;
+  white-space: nowrap;
+}
+
+.candidate-accepted {
+  min-width: 76px;
+  color: #b8d86a;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-align: center;
+  text-transform: uppercase;
 }
 
 .score-wrap {
@@ -1122,8 +1204,23 @@ a:focus-visible {
   }
 
   .candidate-row {
-    grid-template-columns: 22px minmax(0, 1fr) 66px;
+    grid-template-columns: 22px 44px minmax(0, 1fr);
     gap: 8px;
+  }
+
+  .candidate-poster,
+  .candidate-poster-placeholder {
+    width: 44px;
+    height: 58px;
+  }
+
+  .candidate-row .score-wrap {
+    display: none;
+  }
+
+  .candidate-accept {
+    grid-column: 3;
+    justify-self: start;
   }
 
   .score-track {

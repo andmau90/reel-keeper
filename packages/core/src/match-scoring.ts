@@ -12,6 +12,12 @@ export interface MovieCandidate {
   originalTitle?: string | null;
   /** Release year when the provider supplies one. */
   year?: number | null;
+  /** Localized plot/overview returned by the metadata provider. */
+  overview?: string;
+  /** TMDB poster image path, when available. */
+  posterPath?: string | null;
+  /** TMDB backdrop image path, when available. */
+  backdropPath?: string | null;
 }
 
 /**

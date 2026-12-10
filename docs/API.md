@@ -69,6 +69,10 @@ Inbox statuses:
 | `error`            | recognition failed; see `errorMessage`        |
 | `missing`          | source disappeared from the latest scan       |
 
+`accepted` is `true` when the persisted TMDB match is still present among the
+item's candidates. `acceptedTmdbId` contains that candidate ID, or `null`
+otherwise.
+
 ### `GET /api/inbox/:id`
 
 Returns one inbox item.
@@ -94,11 +98,53 @@ Responses:
 - `409`: item unavailable, missing, state not ready, or file changed;
 - `503`: rematch dependencies not configured.
 
+### `POST /api/inbox/:id/accept`
+
+The watcher invokes the same acceptance flow automatically for the best
+candidate with a score strictly greater than 90%, including metadata, artwork,
+and organization. Exactly 90% still requires manual acceptance. Failures are
+visible through the item's `errorMessage`.
+
+Accepts one candidate and creates/refreshes the Kodi NFO plus missing poster and
+fanart files. Existing artwork is preserved unless `replaceArtwork` is true.
+The request requires explicit approval.
+
+```json
+{
+  "tmdbId": 123,
+  "replaceArtwork": false,
+  "organize": true,
+  "approved": true
+}
+```
+
+Response `200`:
+
+```json
+{
+  "batchId": "uuid",
+  "current": {},
+  "moveBatchId": "uuid-or-null",
+  "moveStatus": "moved"
+}
+```
+
+When `organize` is true, a successful acceptance also creates a dedicated
+movie folder and moves or renames the video, NFO, and linked sidecars/artwork.
+`moveStatus` is `no_op` when the layout is already correct and `review` when a
+collision or ambiguous layout prevents the move.
+
+The candidate and video availability rules are the same as the manual metadata
+endpoint.
+
+Candidate objects now also include `overview`, `posterPath`, and
+`backdropPath` when TMDB supplies them.
+
 ## Library
 
 ### `GET /api/library`
 
-Returns direct movie folders found by the shallow library scan.
+Returns direct movie folders and loose root videos found by the shallow library scan.
 
 Response shape:
 
@@ -109,11 +155,34 @@ Response shape:
       "folderPath": "Movie (2024)",
       "videoPaths": ["Movie (2024)/Movie (2024).mkv"],
       "companions": ["Movie (2024)/poster.jpg"],
-      "inboxItemId": "uuid"
+      "inboxItemId": "uuid",
+      "posterUrl": "/api/library/artwork?folderPath=Movie%20%282024%29&name=poster.jpg",
+      "title": "Movie",
+      "plot": "Localized plot"
+    }
+  ],
+  "looseFiles": [
+    {
+      "videoPath": "Loose.Movie.2024.mkv",
+      "companions": ["Loose.Movie.2024.nfo"],
+      "inboxItemId": "uuid",
+      "posterUrl": "/api/library/artwork?folderPath=.&name=Loose.Movie.2024-poster.jpg",
+      "title": "Loose Movie",
+      "plot": "Localized plot"
     }
   ]
 }
 ```
+
+`posterUrl`, `title`, and `plot` come from local poster and NFO files. They are
+null or absent when the associated file or metadata is unavailable.
+
+### `GET /api/library/artwork`
+
+Returns folder `poster.jpg`/`fanart.jpg` or loose-video stem artwork through a safe loopback route.
+It accepts `folderPath` and `name` query parameters. It returns `404` for
+unknown, unsafe, or non-regular paths and `503` when the library is not
+configured.
 
 Symbolic links are not returned as followed library entries.
 
@@ -275,6 +344,21 @@ Live update event:
 event: inbox.updated
 data: {...one inbox item...}
 ```
+
+An activity snapshot is sent on connection (including reconnections), and after
+every activity change:
+
+```text
+event: activity.updated
+data: {"operations":[{"id":"<uuid>","phase":"saving","path":"Movie.2004.mkv"}]}
+```
+
+Phases are `analyzing` (recognition or rematching), `saving` (metadata and
+artwork), and `organizing` (movie folder placement). Paths are relative to the
+library root. An empty `operations` array means idle. Concurrent operations are
+tracked independently and removed on completion or failure. Activity is
+transient, not persisted history. The header displays the current phase and
+file, plus the number of other active operations.
 
 A comment heartbeat is emitted every 15 seconds:
 

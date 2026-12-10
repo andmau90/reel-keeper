@@ -13,6 +13,7 @@
   },
   "scripts": {
     "build": "tsc -b",
+    "dev": "pnpm build && concurrently --kill-others --names typescript,server \"tsc -b --watch --preserveWatchOutput\" \"node --watch --env-file-if-exists=../../.env dist/server.js\"",
     "typecheck": "tsc -b --pretty false",
     "dry-run": "node dist/cli.js",
     "recognize": "node --env-file-if-exists=../../.env dist/recognize-cli.js",

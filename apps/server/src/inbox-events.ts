@@ -1,4 +1,6 @@
 import type { InboxItem } from './filesystem/library-watcher.js';
+import { randomUUID } from 'node:crypto';
+import type { ActivityPhase, ApiActivity } from '@reelkeeper/shared';
 
 type InboxListener = (item: InboxItem) => void;
 
@@ -7,6 +9,46 @@ type InboxListener = (item: InboxItem) => void;
  */
 export class InboxEventBus {
   private readonly listeners = new Set<InboxListener>();
+  private readonly activityListeners = new Set<
+    (activity: ApiActivity) => void
+  >();
+  private readonly operations = new Map<
+    string,
+    ApiActivity['operations'][number]
+  >();
+
+  getActivity(): ApiActivity {
+    return { operations: [...this.operations.values()] };
+  }
+
+  subscribeActivity(listener: (activity: ApiActivity) => void): () => void {
+    this.activityListeners.add(listener);
+    return () => this.activityListeners.delete(listener);
+  }
+
+  beginActivity(phase: ActivityPhase, path: string) {
+    const id = randomUUID();
+    const publish = () => {
+      for (const listener of this.activityListeners) {
+        listener(this.getActivity());
+      }
+    };
+    this.operations.set(id, { id, phase, path });
+    publish();
+    return {
+      update: (nextPhase: ActivityPhase) => {
+        if (this.operations.has(id)) {
+          this.operations.set(id, { id, phase: nextPhase, path });
+          publish();
+        }
+      },
+      finish: () => {
+        if (this.operations.delete(id)) {
+          publish();
+        }
+      },
+    };
+  }
 
   /**
    * Registers a listener for inbox changes.

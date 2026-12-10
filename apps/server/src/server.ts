@@ -1,4 +1,4 @@
-import { createServer } from './index.js';
+import { acceptInboxCandidate, createServer } from './index.js';
 import { loadServerConfig } from './config.js';
 import { openDatabase } from './db/connection.js';
 import { SqliteTmdbSearchCache } from './db/tmdb-search-cache.js';
@@ -36,10 +36,30 @@ async function runServer(): Promise<void> {
     );
     const watcher = new LibraryWatcher({
       database,
+      inboxEvents,
       libraryRoot: config.libraryRoot,
       provider: tmdb,
       pollIntervalMs: config.watcherPollIntervalMs,
       stablePolls: config.watcherStablePolls,
+      acceptCandidate: async (item, tmdbId) => {
+        const result = await acceptInboxCandidate(
+          {
+            database,
+            libraryRoot: config.libraryRoot,
+            metadataWriter,
+            operationExecutor,
+            inboxEvents,
+          },
+          item,
+          { tmdbId, approved: true, organize: true },
+        );
+        if (result.moveStatus === 'review') {
+          await operationExecutor.undoBatch(result.batchId);
+          throw new Error(
+            'Movie organization requires manual review: check the year, layout, and destination conflicts.',
+          );
+        }
+      },
       onInboxItemUpdated: (item) => inboxEvents.publish(item),
       onError: (error) => {
         server?.log.error({ err: error }, 'Library watcher error');

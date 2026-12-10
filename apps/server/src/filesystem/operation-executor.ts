@@ -433,6 +433,8 @@ export class OperationExecutor {
           )
           .run(new Date().toISOString(), operation.id);
       }
+      this.restoreMetadataState(batchId);
+      this.restoreInboxMoveState(batchId);
     } catch (error) {
       this.database
         .prepare(
@@ -663,6 +665,114 @@ export class OperationExecutor {
       throw new Error(`Operation backup is corrupt: ${operation.id}`);
     }
     await writeBytesAtomically(destination, backup);
+  }
+
+  private restoreMetadataState(batchId: string): void {
+    interface MetadataStateBackup {
+      video_path: string;
+      previous_tmdb_id: number | null;
+      previous_locked_fields: string | null;
+      previous_updated_at: string | null;
+      current_video_path: string | null;
+    }
+
+    const backup = this.database
+      .prepare<[string], MetadataStateBackup>(
+        `SELECT video_path, previous_tmdb_id, previous_locked_fields,
+                previous_updated_at, current_video_path
+         FROM metadata_state_history
+         WHERE batch_id = ?`,
+      )
+      .get(batchId);
+    if (!backup) {
+      return;
+    }
+
+    const restore = this.database.transaction(() => {
+      if (backup.current_video_path) {
+        this.database
+          .prepare('DELETE FROM movie_metadata_state WHERE video_path = ?')
+          .run(backup.current_video_path);
+      }
+      if (
+        backup.previous_tmdb_id === null ||
+        backup.previous_locked_fields === null ||
+        backup.previous_updated_at === null
+      ) {
+        this.database
+          .prepare('DELETE FROM movie_metadata_state WHERE video_path = ?')
+          .run(backup.video_path);
+      } else {
+        this.database
+          .prepare(
+            `INSERT INTO movie_metadata_state
+               (video_path, tmdb_id, locked_fields, updated_at)
+             VALUES (?, ?, ?, ?)
+             ON CONFLICT(video_path) DO UPDATE SET
+               tmdb_id = excluded.tmdb_id,
+               locked_fields = excluded.locked_fields,
+               updated_at = excluded.updated_at`,
+          )
+          .run(
+            backup.video_path,
+            backup.previous_tmdb_id,
+            backup.previous_locked_fields,
+            backup.previous_updated_at,
+          );
+      }
+      this.database
+        .prepare('DELETE FROM metadata_state_history WHERE batch_id = ?')
+        .run(batchId);
+    });
+    restore();
+  }
+
+  private restoreInboxMoveState(batchId: string): void {
+    interface InboxMoveBackup {
+      inbox_id: string;
+      previous_source_path: string;
+      previous_video_path: string | null;
+      previous_file_signature: string;
+      previous_status: string;
+      previous_stable_intervals: number;
+    }
+
+    const backup = this.database
+      .prepare<[string], InboxMoveBackup>(
+        `SELECT inbox_id, previous_source_path, previous_video_path,
+                previous_file_signature, previous_status,
+                previous_stable_intervals
+         FROM inbox_move_history
+         WHERE batch_id = ?`,
+      )
+      .get(batchId);
+    if (!backup) {
+      return;
+    }
+
+    const restore = this.database.transaction(() => {
+      this.database
+        .prepare(
+          `UPDATE inbox_items
+           SET source_path = ?, video_path = ?, file_signature = ?,
+               status = ?, stable_intervals = ?, updated_at = ?, last_seen_at = ?
+           WHERE id = ?`,
+        )
+        .run(
+          backup.previous_source_path,
+          backup.previous_video_path,
+          backup.previous_file_signature,
+          backup.previous_status,
+          backup.previous_stable_intervals,
+          new Date().toISOString(),
+          new Date().toISOString(),
+          backup.inbox_id,
+        );
+      this.database
+        .prepare('DELETE FROM inbox_move_history WHERE batch_id = ?')
+        .run(batchId);
+    });
+    restore();
   }
 }
 

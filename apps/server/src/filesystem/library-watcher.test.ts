@@ -3,9 +3,16 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { MovieSearchProvider } from '../recognizer.js';
 import { openDatabase, type SqliteDatabase } from '../db/connection.js';
-import { listInboxItems, LibraryWatcher } from './library-watcher.js';
+import {
+  listInboxItems,
+  LibraryWatcher,
+  type InboxItem,
+} from './library-watcher.js';
 
-async function createFixture(provider?: MovieSearchProvider) {
+async function createFixture(
+  provider?: MovieSearchProvider,
+  acceptCandidate?: (item: InboxItem, tmdbId: number) => Promise<void>,
+) {
   const temporaryDirectory = await mkdtemp(
     join(tmpdir(), 'reelkeeper-watcher-'),
   );
@@ -35,6 +42,7 @@ async function createFixture(provider?: MovieSearchProvider) {
     pollIntervalMs: 5000,
     stablePolls: 3,
     onError: (error) => errors.push(error),
+    acceptCandidate,
     now: () => now,
   });
 
@@ -55,6 +63,86 @@ async function createFixture(provider?: MovieSearchProvider) {
 }
 
 describe('LibraryWatcher', () => {
+  it.each([89, 90, 91, 100])(
+    'automatically accepts score %i only when strictly above 90',
+    async (score) => {
+      const accept = vi.fn(async () => undefined);
+      const fixture = await createFixture(undefined, accept);
+      try {
+        await writeFile(
+          join(fixture.libraryRoot, 'Amber.Coast.2004.mkv'),
+          'video bytes',
+        );
+        await fixture.watcher.pollOnce();
+        await fixture.watcher.waitForIdle();
+        const item = listInboxItems(fixture.database)[0]!;
+        fixture.database
+          .prepare(
+            "UPDATE inbox_items SET status = 'candidates_found', candidates = ? WHERE id = ?",
+          )
+          .run(
+            JSON.stringify([
+              {
+                candidate: { id: 2, title: 'Weaker candidate', year: 2004 },
+                titleScore: 80,
+                score: 80,
+                yearMatch: 'exact',
+              },
+              {
+                candidate: { id: 1, title: 'Amber Coast', year: 2004 },
+                titleScore: score,
+                score,
+                yearMatch: 'exact',
+              },
+            ]),
+            item.id,
+          );
+        fixture.advanceClock();
+        await fixture.watcher.pollOnce();
+        await fixture.watcher.waitForIdle();
+        expect(accept).toHaveBeenCalledTimes(score > 90 ? 1 : 0);
+        if (score > 90) {
+          expect(accept).toHaveBeenCalledWith(
+            expect.objectContaining({ id: item.id }),
+            1,
+          );
+        }
+      } finally {
+        await fixture.watcher.stop();
+        fixture.database.close();
+        await rm(fixture.temporaryDirectory, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it('surfaces automatic acceptance failures without retrying every poll', async () => {
+    const accept = vi.fn(async () => {
+      throw new Error('Destination conflict');
+    });
+    const fixture = await createFixture(undefined, accept);
+    try {
+      await writeFile(
+        join(fixture.libraryRoot, 'Amber.Coast.2004.mkv'),
+        'video',
+      );
+      for (let poll = 0; poll < 5; poll += 1) {
+        await fixture.watcher.pollOnce();
+        await fixture.watcher.waitForIdle();
+        fixture.advanceClock();
+      }
+      expect(accept).toHaveBeenCalledTimes(1);
+      expect(listInboxItems(fixture.database)[0]).toMatchObject({
+        status: 'error',
+        errorMessage: 'Automatic acceptance failed: Destination conflict',
+      });
+      expect(fixture.errors).toHaveLength(1);
+    } finally {
+      await fixture.watcher.stop();
+      fixture.database.close();
+      await rm(fixture.temporaryDirectory, { recursive: true, force: true });
+    }
+  });
+
   it('waits for three unchanged intervals before recognizing a file', async () => {
     const fixture = await createFixture();
     const videoPath = join(fixture.libraryRoot, 'Amber.Coast.2004.mkv');

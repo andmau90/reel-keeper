@@ -1,6 +1,13 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import type {
   ApiHistoryBatch,
   ApiInboxItem,
@@ -15,6 +22,8 @@ const inboxItem: ApiInboxItem = {
   sourcePath: 'Amber Coast (2004)/Amber.Coast.2004.mkv',
   videoPath: 'Amber Coast (2004)/Amber.Coast.2004.mkv',
   status: 'candidates_found',
+  accepted: false,
+  acceptedTmdbId: null,
   parsedTitle: 'Amber Coast',
   parsedYear: 2004,
   candidates: [
@@ -68,7 +77,7 @@ function mockApi(
         return jsonResponse({ items: [inboxItem] });
       }
       if (url === '/api/library') {
-        return jsonResponse({ folders: [libraryFolder] });
+        return jsonResponse({ folders: [libraryFolder], looseFiles: [] });
       }
       if (url === '/api/history') {
         return jsonResponse({ batches: historyBatches });
@@ -117,6 +126,61 @@ describe('App', () => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
     window.history.pushState({}, '', '/');
+  });
+
+  it('shows live analysis, saving and organization in the header and clears disconnected activity', async () => {
+    mockApi();
+    class MockEventSource extends EventTarget {
+      onopen: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      close = vi.fn();
+    }
+    const stream = new MockEventSource();
+    vi.stubGlobal(
+      'EventSource',
+      vi.fn(function () {
+        return stream;
+      }),
+    );
+    const { unmount } = render(<App />);
+    await screen.findByText('Amber Coast');
+    const header = within(screen.getByRole('banner'));
+    expect(header.getByText('Connessione in attesa')).toBeInTheDocument();
+    act(() => stream.onopen?.());
+    expect(header.getByText('In attesa di nuovi file')).toBeInTheDocument();
+    for (const [phase, label] of [
+      ['analyzing', 'Analisi del film'],
+      ['saving', 'Salvataggio metadati e locandine'],
+      ['organizing', 'Organizzazione nella cartella del film'],
+    ]) {
+      act(() => {
+        stream.dispatchEvent(
+          new MessageEvent('activity.updated', {
+            data: JSON.stringify({
+              operations: [{ id: itemId, phase, path: inboxItem.sourcePath }],
+            }),
+          }),
+        );
+      });
+      expect(header.getByText(label!)).toBeInTheDocument();
+      expect(header.getByText(inboxItem.sourcePath)).toHaveAttribute(
+        'title',
+        inboxItem.sourcePath,
+      );
+    }
+    act(() =>
+      stream.dispatchEvent(
+        new MessageEvent('activity.updated', {
+          data: JSON.stringify({ operations: [] }),
+        }),
+      ),
+    );
+    expect(header.getByText('In attesa di nuovi file')).toBeInTheDocument();
+    expect(header.queryByText(inboxItem.sourcePath)).not.toBeInTheDocument();
+    act(() => stream.onerror?.());
+    expect(header.getByText('Connessione in attesa')).toBeInTheDocument();
+    unmount();
+    expect(stream.close).toHaveBeenCalledOnce();
   });
 
   it('renders the inbox and the recognition candidates', async () => {

@@ -10,6 +10,7 @@ import {
   type MovieSearchProvider,
 } from '../recognizer.js';
 import { scanLibrary } from './library-scanner.js';
+import type { InboxEventBus } from '../inbox-events.js';
 
 export type InboxStatus =
   | 'observing'
@@ -57,6 +58,8 @@ export interface InboxItem {
   createdAt: string;
   updatedAt: string;
   lastSeenAt: string;
+  accepted: boolean;
+  acceptedTmdbId: number | null;
 }
 
 /**
@@ -84,6 +87,10 @@ export class LibraryWatcher {
   private readonly stablePolls: number;
   private readonly onError: (error: Error) => void;
   private readonly onInboxItemUpdated: ((item: InboxItem) => void) | undefined;
+  private readonly inboxEvents: InboxEventBus | undefined;
+  private readonly acceptCandidate:
+    ((item: InboxItem, tmdbId: number) => Promise<void>) | undefined;
+  private acceptancePromise: Promise<void> | undefined;
   private readonly now: () => number;
   private timer: NodeJS.Timeout | undefined;
   private pollPromise: Promise<void> | undefined;
@@ -103,6 +110,8 @@ export class LibraryWatcher {
     stablePolls: number;
     onError: (error: Error) => void;
     onInboxItemUpdated?: (item: InboxItem) => void;
+    inboxEvents?: InboxEventBus;
+    acceptCandidate?: (item: InboxItem, tmdbId: number) => Promise<void>;
     now?: () => number;
   }) {
     if (
@@ -127,6 +136,8 @@ export class LibraryWatcher {
     this.stablePolls = options.stablePolls;
     this.onError = options.onError;
     this.onInboxItemUpdated = options.onInboxItemUpdated;
+    this.inboxEvents = options.inboxEvents;
+    this.acceptCandidate = options.acceptCandidate;
     this.now = options.now ?? Date.now;
   }
 
@@ -193,6 +204,7 @@ export class LibraryWatcher {
   }
 
   private async scanAndRecord(): Promise<void> {
+    await this.acceptancePromise;
     const scan = await scanLibrary(this.libraryRoot);
     const root = resolve(this.libraryRoot);
     const observations: ObservedFile[] = [];
@@ -378,6 +390,7 @@ export class LibraryWatcher {
         )
         .get();
       if (!item) {
+        await this.acceptHighConfidenceItems();
         return;
       }
       this.database
@@ -392,12 +405,72 @@ export class LibraryWatcher {
     }
   }
 
+  private async acceptHighConfidenceItems(): Promise<void> {
+    if (!this.acceptCandidate) {
+      return;
+    }
+    await this.pollPromise;
+    const accept = this.acceptCandidate;
+    this.acceptancePromise = (async () => {
+      for (const item of listInboxItems(this.database)) {
+        if (
+          item.accepted ||
+          !item.videoPath ||
+          item.status !== 'candidates_found'
+        ) {
+          continue;
+        }
+        const best = item.candidates.reduce<ScoredMovieCandidate | undefined>(
+          (current, candidate) =>
+            !current || candidate.score > current.score ? candidate : current,
+          undefined,
+        );
+        if (!best || best.score <= 90) {
+          continue;
+        }
+        try {
+          const signature = await signatureForVideo(
+            resolve(this.libraryRoot),
+            item.videoPath,
+          );
+          if (signature !== item.fileSignature) {
+            continue;
+          }
+          await accept(item, best.candidate.id);
+        } catch (error) {
+          this.database
+            .prepare(
+              `UPDATE inbox_items
+               SET status = 'error', error_message = ?, updated_at = ?
+               WHERE id = ?`,
+            )
+            .run(
+              `Automatic acceptance failed: ${errorMessage(error)}`,
+              new Date().toISOString(),
+              item.id,
+            );
+          this.onError(toError(error));
+        }
+        this.publishInboxItem(item.id);
+      }
+    })();
+    try {
+      await this.acceptancePromise;
+    } finally {
+      this.acceptancePromise = undefined;
+    }
+  }
+
   private async processItem(item: InboxRow): Promise<void> {
     if (!item.video_path) {
       this.setReview(item, 'multiple_videos');
       return;
     }
 
+    const activity = this.inboxEvents?.beginActivity(
+      'analyzing',
+      item.video_path,
+    );
     try {
       const currentSignature = await signatureForVideo(
         resolve(this.libraryRoot),
@@ -452,6 +525,8 @@ export class LibraryWatcher {
           item.file_signature,
         );
       this.publishInboxItem(item.id);
+    } finally {
+      activity?.finish();
     }
   }
 
@@ -501,7 +576,7 @@ export function listInboxItems(database: SqliteDatabase): InboxItem[] {
   return database
     .prepare<[], RawInboxItem>(`${INBOX_ITEM_SELECT} ORDER BY created_at, id`)
     .all()
-    .map(toInboxItem);
+    .map((row) => toInboxItem(row, database));
 }
 
 /**
@@ -518,7 +593,7 @@ export function getInboxItem(
   const row = database
     .prepare<[string], RawInboxItem>(`${INBOX_ITEM_SELECT} WHERE id = ?`)
     .get(id);
-  return row ? toInboxItem(row) : undefined;
+  return row ? toInboxItem(row, database) : undefined;
 }
 
 /**
@@ -610,7 +685,12 @@ export async function rematchInboxItem(
   return updatedItem;
 }
 
-type RawInboxItem = Omit<InboxItem, 'candidates'> & { candidates: string };
+type RawInboxItem = Omit<
+  InboxItem,
+  'candidates' | 'accepted' | 'acceptedTmdbId'
+> & {
+  candidates: string;
+};
 
 const INBOX_ITEM_SELECT = `SELECT id, source_path AS sourcePath,
                                   video_path AS videoPath,
@@ -625,8 +705,26 @@ const INBOX_ITEM_SELECT = `SELECT id, source_path AS sourcePath,
                                   last_seen_at AS lastSeenAt
                            FROM inbox_items`;
 
-function toInboxItem(row: RawInboxItem): InboxItem {
-  return { ...row, candidates: parseCandidates(row.candidates) };
+function toInboxItem(row: RawInboxItem, database: SqliteDatabase): InboxItem {
+  const candidates = parseCandidates(row.candidates);
+  const state = row.videoPath
+    ? database
+        .prepare<[string], { tmdb_id: number }>(
+          'SELECT tmdb_id FROM movie_metadata_state WHERE video_path = ?',
+        )
+        .get(row.videoPath)
+    : undefined;
+  const acceptedTmdbId =
+    state &&
+    candidates.some((candidate) => candidate.candidate.id === state.tmdb_id)
+      ? state.tmdb_id
+      : null;
+  return {
+    ...row,
+    candidates,
+    accepted: acceptedTmdbId !== null,
+    acceptedTmdbId,
+  };
 }
 
 async function observeVideo(

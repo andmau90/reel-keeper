@@ -5,6 +5,9 @@ import { openDatabase } from '../db/connection.js';
 import { TmdbClient } from '../tmdb-client.js';
 import { OperationExecutor } from './operation-executor.js';
 import { MovieMetadataWriter } from './metadata-writer.js';
+import { acceptInboxCandidate } from '../index.js';
+import { LibraryWatcher, listInboxItems } from './library-watcher.js';
+import { InboxEventBus } from '../inbox-events.js';
 
 const folderName = 'Amber Coast (2004)';
 const videoName = `${folderName}.mkv`;
@@ -67,6 +70,144 @@ async function createFixture() {
 }
 
 describe('MovieMetadataWriter', () => {
+  it('automatically accepts a high-confidence movie and keeps its organized paths stable', async () => {
+    const fixture = await createFixture();
+    const looseName = 'Amber.Coast.2004.mkv';
+    const errors: Error[] = [];
+    const inboxEvents = new InboxEventBus();
+    const activityListener = vi.fn();
+    inboxEvents.subscribeActivity(activityListener);
+    let now = Date.now();
+    const watcher = new LibraryWatcher({
+      database: fixture.database,
+      inboxEvents,
+      libraryRoot: fixture.libraryRoot,
+      provider: {
+        searchMovies: async () => [
+          { id: 33, title: 'Amber Coast', year: 2004 },
+        ],
+      },
+      pollIntervalMs: 1000,
+      stablePolls: 1,
+      now: () => now,
+      onError: (error) => errors.push(error),
+      acceptCandidate: async (item, tmdbId) => {
+        await acceptInboxCandidate(
+          {
+            database: fixture.database,
+            libraryRoot: fixture.libraryRoot,
+            metadataWriter: fixture.writer,
+            operationExecutor: fixture.executor,
+            inboxEvents,
+          },
+          item,
+          { tmdbId, approved: true, organize: true },
+        );
+      },
+    });
+    try {
+      // The fixture's original folder would conflict with the intended destination.
+      await rm(fixture.folder, { recursive: true });
+      await writeFile(join(fixture.libraryRoot, looseName), 'video bytes');
+      await watcher.pollOnce();
+      await watcher.waitForIdle();
+      now += 1000;
+      await watcher.pollOnce();
+      await watcher.waitForIdle();
+      const target = `${folderName}/${videoName}`;
+      const item = listInboxItems(fixture.database)[0]!;
+      expect(item).toMatchObject({
+        sourcePath: target,
+        videoPath: target,
+        accepted: true,
+        acceptedTmdbId: 33,
+        status: 'candidates_found',
+      });
+      expect(await readFile(join(fixture.folder, videoName), 'utf8')).toBe(
+        'video bytes',
+      );
+      expect(await readFile(join(fixture.folder, 'poster.jpg'))).toEqual(
+        Buffer.from([0xff, 0xd8, 0xff]),
+      );
+      now += 1000;
+      await watcher.pollOnce();
+      await watcher.waitForIdle();
+      expect(listInboxItems(fixture.database)).toHaveLength(1);
+      expect(listInboxItems(fixture.database)[0]?.id).toBe(item.id);
+      expect(fixture.executor.listHistory()).toHaveLength(2);
+      const move = fixture.executor
+        .listHistory()
+        .find((batch) =>
+          batch.operations.some((operation) => operation.type === 'move'),
+        )!;
+      await fixture.executor.undoBatch(move.id);
+      expect(listInboxItems(fixture.database)[0]?.videoPath).toBe(looseName);
+      expect(await readFile(join(fixture.libraryRoot, looseName), 'utf8')).toBe(
+        'video bytes',
+      );
+      expect(errors).toEqual([]);
+      for (const phase of ['analyzing', 'saving', 'organizing']) {
+        expect(activityListener).toHaveBeenCalledWith({
+          operations: [expect.objectContaining({ phase, path: looseName })],
+        });
+      }
+      expect(inboxEvents.getActivity()).toEqual({ operations: [] });
+      vi.spyOn(fixture.writer, 'refresh').mockRejectedValueOnce(
+        new Error('TMDB unavailable'),
+      );
+      await expect(
+        acceptInboxCandidate(
+          {
+            database: fixture.database,
+            libraryRoot: fixture.libraryRoot,
+            metadataWriter: fixture.writer,
+            operationExecutor: fixture.executor,
+            inboxEvents,
+          },
+          listInboxItems(fixture.database)[0]!,
+          { tmdbId: 33, approved: true },
+        ),
+      ).rejects.toThrow('TMDB unavailable');
+      expect(inboxEvents.getActivity()).toEqual({ operations: [] });
+    } finally {
+      await watcher.stop();
+      fixture.database.close();
+      await rm(fixture.temporaryDirectory, { recursive: true, force: true });
+    }
+  });
+
+  it('accepts and writes metadata for a loose video at the library root', async () => {
+    const fixture = await createFixture();
+    const looseName = 'Loose.Coast.2004.mkv';
+    try {
+      await writeFile(join(fixture.libraryRoot, looseName), 'loose video');
+      const batch = await fixture.writer.refresh(
+        { tmdbId: 33, videoPath: looseName },
+        true,
+      );
+
+      expect(
+        await readFile(
+          join(fixture.libraryRoot, 'Loose.Coast.2004.nfo'),
+          'utf8',
+        ),
+      ).toContain('<title>Amber Coast</title>');
+      expect(
+        await readFile(
+          join(fixture.libraryRoot, 'Loose.Coast.2004-poster.jpg'),
+        ),
+      ).toEqual(Buffer.from([0xff, 0xd8, 0xff]));
+
+      await fixture.executor.undoBatch(batch.batchId);
+      await expect(
+        readFile(join(fixture.libraryRoot, 'Loose.Coast.2004.nfo')),
+      ).rejects.toThrow();
+    } finally {
+      fixture.database.close();
+      await rm(fixture.temporaryDirectory, { recursive: true, force: true });
+    }
+  });
+
   it('creates a Kodi NFO and missing artwork as one approved batch', async () => {
     const fixture = await createFixture();
     try {
@@ -105,6 +246,13 @@ describe('MovieMetadataWriter', () => {
       await expect(
         readFile(join(fixture.folder, 'poster.jpg')),
       ).rejects.toThrow();
+      expect(
+        fixture.database
+          .prepare(
+            'SELECT tmdb_id FROM movie_metadata_state WHERE video_path = ?',
+          )
+          .get(`${folderName}/${videoName}`),
+      ).toBeUndefined();
     } finally {
       fixture.database.close();
       await rm(fixture.temporaryDirectory, { recursive: true, force: true });
@@ -208,6 +356,43 @@ describe('MovieMetadataWriter', () => {
       );
       expect(refreshedNfo).toContain('<title>My title</title>');
       expect(refreshedNfo).not.toContain('<genre>');
+    } finally {
+      fixture.database.close();
+      await rm(fixture.temporaryDirectory, { recursive: true, force: true });
+    }
+  });
+
+  it('restores metadata state when an accepted edit batch is undone', async () => {
+    const fixture = await createFixture();
+    const videoPath = `${folderName}/${videoName}`;
+    try {
+      const result = await fixture.writer.edit(
+        {
+          tmdbId: 33,
+          videoPath,
+          metadata: { title: 'My title' },
+          lockedFields: ['title'],
+        },
+        true,
+      );
+
+      expect(
+        fixture.database
+          .prepare(
+            'SELECT tmdb_id FROM movie_metadata_state WHERE video_path = ?',
+          )
+          .get(videoPath),
+      ).toMatchObject({ tmdb_id: 33 });
+
+      await fixture.executor.undoBatch(result.batch.batchId);
+
+      expect(
+        fixture.database
+          .prepare(
+            'SELECT tmdb_id FROM movie_metadata_state WHERE video_path = ?',
+          )
+          .get(videoPath),
+      ).toBeUndefined();
     } finally {
       fixture.database.close();
       await rm(fixture.temporaryDirectory, { recursive: true, force: true });

@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import {
   ApiErrorResponseSchema,
+  ApiActivitySchema,
+  type ApiActivity,
   ApiHistoryResponseSchema,
   ApiHistoryUndoResponseSchema,
   ApiInboxItemSchema,
@@ -9,9 +11,11 @@ import {
   ApiLibraryResponseSchema,
   ApiMovieMetadataEditResponseSchema,
   ApiMovieMetadataResponseSchema,
+  ApiMovieMetadataRefreshResponseSchema,
   type ApiInboxItem,
   type ApiHistoryBatch,
   type ApiLibraryFolder,
+  type ApiLibraryLooseFile,
   type KodiNfoField,
   type MovieMetadataEditValues,
   type MovieMetadataValues,
@@ -37,9 +41,14 @@ export function App() {
   const [route, setRoute] = useState<Route>(readRoute);
   const [items, setItems] = useState<ApiInboxItem[]>([]);
   const [folders, setFolders] = useState<ApiLibraryFolder[]>([]);
+  const [looseFiles, setLooseFiles] = useState<ApiLibraryLooseFile[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isRematching, setIsRematching] = useState(false);
+  const [acceptingCandidateId, setAcceptingCandidateId] = useState<
+    number | null
+  >(null);
   const [isConnected, setIsConnected] = useState(false);
+  const [activity, setActivity] = useState<ApiActivity>({ operations: [] });
   const [error, setError] = useState<string | null>(null);
 
   const selectedItem = useMemo(
@@ -68,6 +77,7 @@ export function App() {
         }
         setItems(inbox.items);
         setFolders(library.folders);
+        setLooseFiles(library.looseFiles);
         setError(null);
       })
       .catch((requestError: unknown) => {
@@ -93,7 +103,21 @@ export function App() {
 
     const events = new EventSource('/api/events');
     events.onopen = () => setIsConnected(true);
-    events.onerror = () => setIsConnected(false);
+    events.onerror = () => {
+      setIsConnected(false);
+      setActivity({ operations: [] });
+    };
+    events.addEventListener('activity.updated', (event) => {
+      try {
+        setActivity(
+          ApiActivitySchema.parse(
+            JSON.parse((event as MessageEvent<string>).data),
+          ),
+        );
+      } catch (eventError) {
+        setError(errorMessage(eventError));
+      }
+    });
     events.addEventListener('inbox.snapshot', (event) => {
       try {
         const snapshot = ApiInboxListResponseSchema.parse(
@@ -133,6 +157,7 @@ export function App() {
         ApiLibraryResponseSchema,
       );
       setFolders(library.folders);
+      setLooseFiles(library.looseFiles);
       setError(null);
     } catch (requestError) {
       setError(errorMessage(requestError));
@@ -153,6 +178,50 @@ export function App() {
       setError(errorMessage(requestError));
     } finally {
       setIsRematching(false);
+    }
+  };
+
+  const acceptCandidate = async (item: ApiInboxItem, tmdbId: number) => {
+    if (
+      !window.confirm(
+        'Accetto questo abbinamento, creo NFO e locandine e sposto il film nella cartella dedicata?',
+      )
+    ) {
+      return;
+    }
+    setAcceptingCandidateId(tmdbId);
+    try {
+      await requestJson(
+        `/api/inbox/${encodeURIComponent(item.id)}/accept`,
+        ApiMovieMetadataRefreshResponseSchema,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            tmdbId,
+            organize: true,
+            approved: true,
+          }),
+        },
+      );
+      await Promise.all([
+        requestJson('/api/inbox', ApiInboxListResponseSchema),
+        requestJson('/api/library', ApiLibraryResponseSchema),
+      ]).then(([inbox, library]) => {
+        setItems(inbox.items);
+        setFolders(library.folders);
+        setLooseFiles(library.looseFiles);
+      });
+      setError(null);
+      navigate(
+        route.page === 'detail' && route.from === 'library'
+          ? '/library'
+          : '/inbox',
+      );
+    } catch (requestError) {
+      setError(errorMessage(requestError));
+    } finally {
+      setAcceptingCandidateId(null);
     }
   };
 
@@ -187,7 +256,11 @@ export function App() {
             </span>
             <span>Inbox</span>
             <span className="nav-count">
-              {items.filter((item) => item.status !== 'missing').length}
+              {
+                items.filter(
+                  (item) => item.status !== 'missing' && !item.accepted,
+                ).length
+              }
             </span>
           </button>
           <button
@@ -230,11 +303,36 @@ export function App() {
       <main className="main-panel">
         <header className="topbar">
           <span className="breadcrumb">LA TUA COLLEZIONE</span>
-          <div className="topbar-status">
+          <div className="topbar-status" role="status" aria-live="polite">
             <span
-              className={isConnected ? 'status-dot online' : 'status-dot'}
+              className={
+                !isConnected
+                  ? 'status-dot'
+                  : activity.operations.length
+                    ? 'status-dot busy'
+                    : 'status-dot online'
+              }
             />
-            {isConnected ? 'Sincronizzato' : 'Connessione in attesa'}
+            <div className="topbar-activity">
+              <span>
+                {!isConnected
+                  ? 'Connessione in attesa'
+                  : activity.operations[0]
+                    ? activityLabel(activity.operations[0].phase)
+                    : 'In attesa di nuovi file'}
+                {isConnected &&
+                  activity.operations.length > 1 &&
+                  ` · +${activity.operations.length - 1} in corso`}
+              </span>
+              {isConnected && activity.operations[0] && (
+                <span
+                  className="activity-file"
+                  title={activity.operations[0].path}
+                >
+                  {activity.operations[0].path}
+                </span>
+              )}
+            </div>
           </div>
         </header>
 
@@ -262,6 +360,7 @@ export function App() {
           {route.page === 'library' && (
             <LibraryPage
               folders={folders}
+              looseFiles={looseFiles}
               isLoading={isLoading}
               onOpen={(id) =>
                 navigate(`/inbox/${encodeURIComponent(id)}?from=library`)
@@ -274,12 +373,18 @@ export function App() {
               item={selectedItem}
               isLoading={isLoading}
               isRematching={isRematching}
+              acceptingCandidateId={acceptingCandidateId}
               onBack={() =>
                 navigate(route.from === 'library' ? '/library' : '/inbox')
               }
               onRematch={() => {
                 if (selectedItem) {
                   void rematch(selectedItem);
+                }
+              }}
+              onAccept={(tmdbId) => {
+                if (selectedItem) {
+                  void acceptCandidate(selectedItem, tmdbId);
                 }
               }}
             />
@@ -301,7 +406,7 @@ function InboxPage({
   onOpen: (id: string) => void;
 }) {
   const visibleItems = items
-    .filter((item) => item.status !== 'missing')
+    .filter((item) => item.status !== 'missing' && !item.accepted)
     .slice()
     .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
 
@@ -310,7 +415,7 @@ function InboxPage({
       <PageHeading
         eyebrow="CENTRO OPERATIVO"
         title="Inbox"
-        description="I file rilevati vengono analizzati e preparati per la revisione."
+        description="Sopra il 90% il film viene accettato e organizzato automaticamente. Gli altri risultati richiedono revisione."
       >
         <span className="count-pill">{visibleItems.length} ELEMENTI</span>
       </PageHeading>
@@ -362,11 +467,13 @@ function InboxPage({
 
 function LibraryPage({
   folders,
+  looseFiles,
   isLoading,
   onOpen,
   onRefresh,
 }: {
   folders: ApiLibraryFolder[];
+  looseFiles: ApiLibraryLooseFile[];
   isLoading: boolean;
   onOpen: (id: string) => void;
   onRefresh: () => void;
@@ -386,27 +493,79 @@ function LibraryPage({
 
       {isLoading ? (
         <LoadingState />
-      ) : folders.length === 0 ? (
+      ) : folders.length === 0 && looseFiles.length === 0 ? (
         <EmptyState
           title="Nessun film in libreria"
           description="Le cartelle con file video appariranno qui."
         />
       ) : (
         <div className="library-grid">
+          {looseFiles.map((file) => (
+            <article
+              className="library-card loose-file-card"
+              key={file.videoPath}
+            >
+              <div className="poster-placeholder">
+                {file.posterUrl ? (
+                  <img className="library-poster" src={file.posterUrl} alt="" />
+                ) : (
+                  <span className="poster-symbol" aria-hidden="true">
+                    ◈
+                  </span>
+                )}
+                <span className="poster-year">FILE LIBERO</span>
+              </div>
+              <div className="library-card-content">
+                <span className="card-kicker">VIDEO ALLA RADICE</span>
+                <h2>{file.title || file.videoPath}</h2>
+                <p className="card-file">{file.videoPath}</p>
+                {file.plot && <p className="card-plot">{file.plot}</p>}
+                <div className="card-footer">
+                  <span>{file.companions.length} file associati</span>
+                  {file.inboxItemId ? (
+                    <button
+                      aria-label={`Apri ${file.videoPath}`}
+                      className="icon-button"
+                      onClick={() => {
+                        const itemId = file.inboxItemId;
+                        if (itemId) {
+                          onOpen(itemId);
+                        }
+                      }}
+                      type="button"
+                    >
+                      ›
+                    </button>
+                  ) : (
+                    <span className="pending-label">Non in inbox</span>
+                  )}
+                </div>
+              </div>
+            </article>
+          ))}
           {folders.map((folder) => (
             <article className="library-card" key={folder.folderPath}>
               <div className="poster-placeholder">
-                <span className="poster-symbol" aria-hidden="true">
-                  ◈
-                </span>
+                {folder.posterUrl ? (
+                  <img
+                    className="library-poster"
+                    src={folder.posterUrl}
+                    alt=""
+                  />
+                ) : (
+                  <span className="poster-symbol" aria-hidden="true">
+                    ◈
+                  </span>
+                )}
                 <span className="poster-year">
                   {folder.videoPaths.length} VIDEO
                 </span>
               </div>
               <div className="library-card-content">
                 <span className="card-kicker">CARTELLA FILM</span>
-                <h2>{folder.folderPath}</h2>
+                <h2>{folder.title || folder.folderPath}</h2>
                 <p className="card-file">{folder.videoPaths[0]}</p>
+                {folder.plot && <p className="card-plot">{folder.plot}</p>}
                 <div className="card-footer">
                   <span>{folder.companions.length} file associati</span>
                   {folder.inboxItemId !== null ? (
@@ -440,14 +599,18 @@ function DetailPage({
   item,
   isLoading,
   isRematching,
+  acceptingCandidateId,
   onBack,
   onRematch,
+  onAccept,
 }: {
   item: ApiInboxItem | undefined;
   isLoading: boolean;
   isRematching: boolean;
+  acceptingCandidateId: number | null;
   onBack: () => void;
   onRematch: () => void;
+  onAccept: (tmdbId: number) => void;
 }) {
   const [isEditing, setIsEditing] = useState(false);
   if (isLoading) {
@@ -464,7 +627,8 @@ function DetailPage({
 
   const canRematch =
     item.videoPath !== null &&
-    ['candidates_found', 'needs_review', 'error'].includes(item.status);
+    (item.accepted ||
+      ['candidates_found', 'needs_review', 'error'].includes(item.status));
 
   return (
     <section>
@@ -482,7 +646,17 @@ function DetailPage({
           <button
             className="button secondary"
             disabled={!item.videoPath}
-            onClick={() => setIsEditing((current) => !current)}
+            onClick={() => {
+              if (
+                isEditing &&
+                !window.confirm(
+                  'Chiudere senza salvare le modifiche ai metadati?',
+                )
+              ) {
+                return;
+              }
+              setIsEditing((current) => !current);
+            }}
             type="button"
           >
             {isEditing ? 'Chiudi editor' : 'Modifica metadati'}
@@ -522,6 +696,20 @@ function DetailPage({
                   <span className="candidate-rank">
                     {String(index + 1).padStart(2, '0')}
                   </span>
+                  {result.candidate.posterPath ? (
+                    <img
+                      className="candidate-poster"
+                      src={`https://image.tmdb.org/t/p/w342${result.candidate.posterPath}`}
+                      alt=""
+                    />
+                  ) : (
+                    <span
+                      className="candidate-poster-placeholder"
+                      aria-hidden="true"
+                    >
+                      ◈
+                    </span>
+                  )}
                   <div className="candidate-title">
                     <strong>{result.candidate.title}</strong>
                     <span>
@@ -533,6 +721,11 @@ function DetailPage({
                         ? ` · ${result.candidate.year}`
                         : ''}
                     </span>
+                    {result.candidate.overview && (
+                      <p className="candidate-overview">
+                        {result.candidate.overview}
+                      </p>
+                    )}
                   </div>
                   <div className="score-wrap">
                     <span className="score-value">{result.score}%</span>
@@ -540,6 +733,22 @@ function DetailPage({
                       <span style={{ width: `${result.score}%` }} />
                     </span>
                   </div>
+                  {item.acceptedTmdbId === result.candidate.id ? (
+                    <span className="candidate-accepted">Accettato</span>
+                  ) : (
+                    <button
+                      className="button primary candidate-accept"
+                      disabled={
+                        acceptingCandidateId !== null || !item.videoPath
+                      }
+                      onClick={() => onAccept(result.candidate.id)}
+                      type="button"
+                    >
+                      {acceptingCandidateId === result.candidate.id
+                        ? 'Applicazione…'
+                        : 'Accetta'}
+                    </button>
+                  )}
                 </article>
               ))}
             </div>
@@ -565,7 +774,8 @@ function DetailPage({
             <p className="inline-error">{item.errorMessage}</p>
           )}
           <p className="safety-note">
-            L'abbinamento non sposta né rinomina il file.
+            Sopra il 90% il film viene organizzato automaticamente con NFO e
+            locandine. Le operazioni sono registrate nella Cronologia.
           </p>
         </aside>
       </div>
@@ -724,6 +934,7 @@ function MetadataEditor({
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+  const [isDirty, setIsDirty] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -773,6 +984,7 @@ function MetadataEditor({
         : [...currentFields, lockField],
     );
     setSaved(false);
+    setIsDirty(true);
   };
 
   const toggleLock = (field: KodiNfoField, checked: boolean) => {
@@ -781,6 +993,18 @@ function MetadataEditor({
         ? [...new Set([...currentFields, field])]
         : currentFields.filter((currentField) => currentField !== field),
     );
+    setSaved(false);
+    setIsDirty(true);
+  };
+
+  const closeEditor = () => {
+    if (
+      isDirty &&
+      !window.confirm('Chiudere senza salvare le modifiche ai metadati?')
+    ) {
+      return;
+    }
+    onCancel();
   };
 
   const save = async (event: FormEvent<HTMLFormElement>) => {
@@ -818,6 +1042,7 @@ function MetadataEditor({
       setForm(metadataToForm(response.current.metadata));
       setLockedFields(response.current.lockedFields);
       setSaved(true);
+      setIsDirty(false);
     } catch (requestError) {
       setError(errorMessage(requestError));
     } finally {
@@ -832,7 +1057,11 @@ function MetadataEditor({
     return (
       <div className="editor-card" role="alert">
         <p>{error ?? 'Impossibile caricare i metadati.'}</p>
-        <button className="button secondary" onClick={onCancel} type="button">
+        <button
+          className="button secondary"
+          onClick={closeEditor}
+          type="button"
+        >
           Chiudi
         </button>
       </div>
@@ -856,9 +1085,11 @@ function MetadataEditor({
         <span>Abbinamento TMDB</span>
         <select
           value={tmdbId ?? ''}
-          onChange={(event) =>
-            setTmdbId(event.target.value ? Number(event.target.value) : null)
-          }
+          onChange={(event) => {
+            setTmdbId(event.target.value ? Number(event.target.value) : null);
+            setIsDirty(true);
+            setSaved(false);
+          }}
         >
           <option value="">Seleziona un candidato</option>
           {item.candidates.map(({ candidate }) => (
@@ -971,7 +1202,11 @@ function MetadataEditor({
         </p>
       )}
       <div className="editor-actions">
-        <button className="button secondary" onClick={onCancel} type="button">
+        <button
+          className="button secondary"
+          onClick={closeEditor}
+          type="button"
+        >
           Chiudi
         </button>
         <button className="button primary" disabled={!canSave} type="submit">
@@ -1253,6 +1488,17 @@ function upsertItem(items: ApiInboxItem[], item: ApiInboxItem): ApiInboxItem[] {
     return [item, ...items];
   }
   return items.map((current) => (current.id === item.id ? item : current));
+}
+
+function activityLabel(
+  phase: ApiActivity['operations'][number]['phase'],
+): string {
+  const labels = {
+    analyzing: 'Analisi del film',
+    saving: 'Salvataggio metadati e locandine',
+    organizing: 'Organizzazione nella cartella del film',
+  };
+  return labels[phase];
 }
 
 function statusLabel(status: ApiInboxItem['status']): string {

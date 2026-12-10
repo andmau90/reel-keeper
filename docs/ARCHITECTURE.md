@@ -11,8 +11,9 @@ ReelKeeper is a self-hosted library organizer for movie files. It:
 - writes Kodi NFO and artwork files only after explicit approval;
 - records reversible filesystem operations and supports safe undo.
 
-ReelKeeper does not play videos and does not move or rename files during
-automatic recognition.
+ReelKeeper does not play videos. After stable-file recognition, a best-candidate
+score strictly greater than 90% authorizes automatic metadata writes and movie
+organization through the same acceptance flow used by the API.
 
 ## Workspace layout
 
@@ -112,7 +113,14 @@ TMDB recognition:
 2. search TMDB;
 3. score and rank candidates;
 4. store candidates and a review reason;
-5. leave filesystem state unchanged.
+5. automatically accept the best candidate only when its score is greater than
+   90%; leave other results for manual review.
+
+Automatic acceptance runs serially after recognition and also checks previously
+recognized pending items. Already accepted, missing, ambiguous, or failed items
+are excluded. Acceptance errors are persisted in the Inbox and logged; polling
+does not repeatedly retry failed writes. Scores exactly equal to 90% remain
+manual. The scanner waits for automatic acceptance before observing moved paths.
 
 Missing or ambiguous years, no candidates, unparseable names, and multiple
 videos are explicit manual-review outcomes.
@@ -133,9 +141,10 @@ Companion and destination collision checks prevent a dry-run plan from silently
 overwriting existing paths. Case-only renames are handled by the executor using
 a temporary intermediate name.
 
-No placement endpoint or UI currently applies a move plan automatically. Plans
-are represented in the core package and CLI dry-run flow, while write approval
-is implemented for metadata operations.
+Accepted TMDB matches can apply the placement plan automatically after NFO,
+poster, and fanart writes. Loose files are moved into a dedicated folder; direct
+folders are renamed only for a safe single-video layout. All movements remain
+approval-gated and reversible through operation history.
 
 ## Metadata and NFO model
 

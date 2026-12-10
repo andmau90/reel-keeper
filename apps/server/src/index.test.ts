@@ -166,13 +166,20 @@ describe('inbox API and SSE', () => {
       },
       current: metadata,
     }));
+    const refresh = vi.fn(async () => ({
+      batchId: '4b104e2c-8e42-4bc2-8d62-45b1aa12d0c8',
+      status: 'completed' as const,
+      operations: [],
+    }));
     const server = createServer({
       database,
+      libraryRoot: temporaryDirectory,
       metadataWriter: {
         async read() {
           return metadata;
         },
         edit,
+        refresh,
       },
     });
 
@@ -226,6 +233,28 @@ describe('inbox API and SSE', () => {
           videoPath: item.videoPath,
           metadata: { title: 'Manual title' },
           lockedFields: ['title'],
+        },
+        true,
+      );
+
+      const unapprovedAccept = await server.inject({
+        method: 'POST',
+        url: `/api/inbox/${item.id}/accept`,
+        payload: { tmdbId: 1, approved: false },
+      });
+      expect(unapprovedAccept.statusCode).toBe(400);
+
+      const accepted = await server.inject({
+        method: 'POST',
+        url: `/api/inbox/${item.id}/accept`,
+        payload: { tmdbId: 1, approved: true },
+      });
+      expect(accepted.statusCode).toBe(200);
+      expect(refresh).toHaveBeenCalledWith(
+        {
+          tmdbId: 1,
+          videoPath: item.videoPath,
+          replaceArtwork: undefined,
         },
         true,
       );
@@ -312,9 +341,24 @@ describe('inbox API and SSE', () => {
       reader = response.body?.getReader();
       expect(reader).toBeDefined();
       const decoder = new TextDecoder();
-      const snapshot = await reader?.read();
-      expect(decoder.decode(snapshot?.value)).toContain(
-        'event: inbox.snapshot',
+      let initialEvents = '';
+      while (!initialEvents.includes('event: activity.updated')) {
+        const chunk = await reader!.read();
+        if (chunk.done)
+          throw new Error('SSE closed before the activity snapshot.');
+        initialEvents += decoder.decode(chunk.value, { stream: true });
+      }
+      expect(initialEvents).toContain('event: inbox.snapshot');
+      expect(initialEvents).toContain('"operations":[]');
+
+      const activity = inboxEvents.beginActivity('saving', item.sourcePath);
+      const activityUpdate = decoder.decode((await reader!.read()).value);
+      expect(activityUpdate).toContain('event: activity.updated');
+      expect(activityUpdate).toContain('"phase":"saving"');
+      expect(activityUpdate).toContain(item.sourcePath);
+      activity.finish();
+      expect(decoder.decode((await reader!.read()).value)).toContain(
+        '"operations":[]',
       );
 
       inboxEvents.publish({
@@ -365,6 +409,8 @@ function insertInboxItem(
     sourcePath,
     videoPath: sourcePath,
     status: 'candidates_found',
+    accepted: false,
+    acceptedTmdbId: null,
     parsedTitle: 'Amber Coast',
     parsedYear: 2004,
     candidates: [

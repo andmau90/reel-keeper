@@ -75,9 +75,15 @@ Never commit `.env` or share a real TMDB token.
 Open one terminal for the API:
 
 ```powershell
-pnpm --filter @reelkeeper/server build
-pnpm --filter @reelkeeper/server start
+pnpm dev:server
 ```
+
+This builds the server and its workspace dependencies, then watches TypeScript
+changes and automatically restarts the API when imported JavaScript changes.
+Changes in `packages/core` and `packages/shared` are rebuilt too. The server
+loads the root `.env` on every restart. Restart this command after changing
+`.env` or SQL migrations. Press Ctrl+C to stop both processes.
+Production startup remains `pnpm --filter @reelkeeper/server start`.
 
 Open another terminal for Vite:
 
@@ -207,6 +213,8 @@ Migrations are SQL files in `apps/server/migrations`:
 002_operation_write_backups.sql
 003_inbox_items.sql
 004_movie_metadata_state.sql
+005_metadata_state_history.sql
+006_move_history.sql
 ```
 
 The database opens, records pending migrations, and applies them inside
