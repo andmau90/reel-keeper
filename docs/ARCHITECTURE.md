@@ -183,6 +183,15 @@ when named `poster` or `fanart` with JPEG, PNG, or WEBP extensions.
 The library watcher polls on an interval and processes at most one recognition
 item at a time.
 
+A single movie video in its own direct child folder is treated as already
+organized: the watcher records its `organized` state without sending it through
+TMDB recognition or showing it in the Inbox. It remains visible in the Library
+with a “Già organizzato” indicator. Manual matching can still be started from
+its detail page; this state is distinct from an accepted TMDB match.
+Movie cards also flag missing NFO, poster, and fanart files. Artwork is
+recognized by the folder-level names (`poster`/`fanart`) or video-stem names
+(`movie-poster`/`movie-fanart`) with JPEG, PNG, or WEBP extensions.
+
 ```text
 scanner observation
   -> persisted inbox item

@@ -56,6 +56,8 @@ const libraryFolder: ApiLibraryFolder = {
   folderPath: 'Amber Coast (2004)',
   videoPaths: [inboxItem.sourcePath],
   companions: ['Amber Coast (2004)/Amber.Coast.2004.nfo'],
+  organized: false,
+  missingFiles: [],
   inboxItemId: itemId,
 };
 

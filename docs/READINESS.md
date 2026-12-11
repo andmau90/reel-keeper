@@ -1,7 +1,13 @@
 # Mixed movie and TV library readiness
 
-The application handles the currently supported layouts, but is not yet ready
-for unattended management of a large, valuable collection.
+The application handles the currently supported layouts, including TV
+episodes, reversible deletion, and direct-child movie folders that are already
+organized. It is not yet ready for unattended management of a large, valuable
+collection.
+
+Single-video movie folders directly under the library root are treated as
+already organized and shown in the Library rather than the Inbox. This does not
+create a TMDB match; matching remains available manually from the Library.
 
 ## Remaining work
 

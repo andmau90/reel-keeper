@@ -64,6 +64,11 @@
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
 }
+.card-missing-files {
+  max-width: 100%;
+  margin-top: var(--space-2);
+  white-space: normal;
+}
 .card-footer {
   display: flex;
   align-items: center;

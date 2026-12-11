@@ -17,7 +17,12 @@ interface InboxPageProps {
 
 export const InboxPage = ({ items, isLoading, onOpen }: InboxPageProps) => {
   const visibleItems = items
-    .filter((item) => item.status !== 'missing' && !item.accepted)
+    .filter(
+      (item) =>
+        item.status !== 'missing' &&
+        item.status !== 'organized' &&
+        !item.accepted,
+    )
     .slice()
     .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
 
@@ -35,7 +40,7 @@ export const InboxPage = ({ items, isLoading, onOpen }: InboxPageProps) => {
       ) : visibleItems.length === 0 ? (
         <EmptyState
           title="La tua inbox è vuota"
-          description="Film ed episodi appariranno qui dopo che il file sarà stabile."
+          description="Film ed episodi non ancora organizzati appariranno qui dopo che il file sarà stabile."
         />
       ) : (
         <Surface padding="none" className="inbox-list">

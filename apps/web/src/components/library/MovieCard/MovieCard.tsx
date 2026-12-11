@@ -1,4 +1,5 @@
 import type { ApiLibraryFolder, ApiLibraryLooseFile } from '@reelkeeper/shared';
+import { Badge } from '../../../design-system/Badge/Badge';
 import { Surface } from '../../../design-system/Surface/Surface';
 import './MovieCard.css';
 
@@ -53,13 +54,24 @@ export const MovieCard = ({ movie, onOpen }: MovieCardProps) => {
         <h2>{movie.title || path}</h2>
         <p className="card-file">{videoPath}</p>
         {movie.plot && <p className="card-plot">{movie.plot}</p>}
+        {isFolder && movie.missingFiles.length > 0 && (
+          <Badge
+            tone="warning"
+            className="card-missing-files"
+            aria-label={`File mancanti: ${movie.missingFiles.join(', ')}`}
+          >
+            Mancano: {movie.missingFiles.join(' · ')}
+          </Badge>
+        )}
         <div className="card-footer">
           <span>
-            {movie.companions.length > 0
-              ? 'Associato'
-              : 'Nessun file associato'}
+            {isFolder && movie.organized
+              ? 'Già organizzato'
+              : movie.companions.length > 0
+                ? 'Associato'
+                : 'Nessun file associato'}
           </span>
-          {!canOpen && (
+          {!canOpen && !(isFolder && movie.organized) && (
             <span className="pending-label">
               {isFolder ? 'In scansione' : 'Non in inbox'}
             </span>

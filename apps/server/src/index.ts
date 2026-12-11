@@ -394,10 +394,19 @@ export function createServer(options: ServerOptions = {}) {
             entry.folderPath,
             videoPaths,
           );
+          const missingFiles =
+            videoPaths.length === 1
+              ? missingMovieFiles(entry.companions, videoPaths[0]!)
+              : [];
           return {
             folderPath: entry.folderPath,
             videoPaths,
             companions: entry.companions,
+            organized:
+              entry.folderPath.indexOf('/') === -1 &&
+              entry.videoPaths.length === 1 &&
+              videoPaths.length === 1,
+            missingFiles,
             inboxItemId: inboxItem?.id ?? null,
             posterUrl: posterName
               ? `/api/library/artwork?folderPath=${encodeURIComponent(entry.folderPath)}&name=${encodeURIComponent(basename(posterName))}`
@@ -1055,6 +1064,36 @@ async function readLooseLibraryMetadata(
 
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function missingMovieFiles(
+  companions: string[],
+  videoPath: string,
+): Array<'NFO' | 'Poster' | 'Fanart'> {
+  const videoName = basename(videoPath);
+  const stem = videoName.slice(0, videoName.length - extname(videoName).length);
+  const filenames = new Set(
+    companions.map((path) => basename(path).toLocaleLowerCase('en-US')),
+  );
+  const artworkExtensions = ['jpg', 'jpeg', 'png', 'webp'];
+  const hasArtwork = (names: string[]) =>
+    names.some((name) =>
+      artworkExtensions.some((extension) =>
+        filenames.has(`${name.toLocaleLowerCase('en-US')}.${extension}`),
+      ),
+    );
+  const missing: Array<'NFO' | 'Poster' | 'Fanart'> = [];
+
+  if (!filenames.has(`${stem}.nfo`.toLocaleLowerCase('en-US'))) {
+    missing.push('NFO');
+  }
+  if (!hasArtwork(['poster', `${stem}-poster`])) {
+    missing.push('Poster');
+  }
+  if (!hasArtwork(['fanart', `${stem}-fanart`])) {
+    missing.push('Fanart');
+  }
+  return missing;
 }
 
 /**

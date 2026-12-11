@@ -270,6 +270,8 @@ Migrations are SQL files in `apps/server/migrations`:
 004_movie_metadata_state.sql
 005_metadata_state_history.sql
 006_move_history.sql
+007_tv_series.sql
+008_organized_inbox_items.sql
 ```
 
 The database opens, records pending migrations, and applies them inside

@@ -349,8 +349,12 @@ export const App = () => {
         activeSection={activeSection}
         activeLibraryCategory={activeLibraryCategory}
         inboxCount={
-          items.filter((item) => item.status !== 'missing' && !item.accepted)
-            .length
+          items.filter(
+            (item) =>
+              item.status !== 'missing' &&
+              item.status !== 'organized' &&
+              !item.accepted,
+          ).length
         }
         isConnected={isConnected}
         onNavigate={navigate}

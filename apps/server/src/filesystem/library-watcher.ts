@@ -20,7 +20,8 @@ export type InboxStatus =
   | 'candidates_found'
   | 'needs_review'
   | 'error'
-  | 'missing';
+  | 'missing'
+  | 'organized';
 
 interface InboxRow {
   id: string;
@@ -38,6 +39,7 @@ interface ObservedFile {
   videoPath: string | null;
   videoPaths: string[];
   signature: string;
+  organized: boolean;
 }
 
 const ScoredMovieCandidatesSchema = z.array(ScoredMovieCandidateSchema);
@@ -255,6 +257,9 @@ export class LibraryWatcher {
         sourcePath,
         moviePaths,
         moviePaths.length === 1 ? sourcePath : null,
+        entry.folderPath.indexOf('/') === -1 &&
+          entry.videoPaths.length === 1 &&
+          moviePaths.length === 1,
       );
       if (observation) {
         observations.push(observation);
@@ -312,7 +317,7 @@ export class LibraryWatcher {
              id, source_path, video_path, file_signature, stable_intervals,
              last_sampled_at, status, candidates, created_at, updated_at,
              last_seen_at, media_type
-           ) VALUES (?, ?, ?, ?, 0, ?, 'observing', '[]', ?, ?, ?, ?)`,
+           ) VALUES (?, ?, ?, ?, 0, ?, ?, '[]', ?, ?, ?, ?)`,
         )
         .run(
           id,
@@ -320,6 +325,7 @@ export class LibraryWatcher {
           observation.videoPath,
           observation.signature,
           sampledAt,
+          observation.organized ? 'organized' : 'observing',
           now,
           now,
           now,
@@ -329,18 +335,26 @@ export class LibraryWatcher {
       return;
     }
 
-    if (
+    const changed =
       existing.file_signature !== observation.signature ||
       existing.media_type !== mediaType ||
-      existing.status === 'missing'
+      existing.status === 'missing';
+    const organizedStatus = observation.organized ? 'organized' : 'observing';
+    if (
+      changed ||
+      (observation.organized && existing.status !== 'organized') ||
+      (!observation.organized && existing.status === 'organized')
     ) {
       this.database
         .prepare(
           `UPDATE inbox_items
            SET video_path = ?, file_signature = ?, media_type = ?, stable_intervals = 0,
-               last_sampled_at = ?,
-               status = 'observing', parsed_title = NULL, parsed_year = NULL,
-               candidates = '[]', review_reason = NULL, error_message = NULL,
+               last_sampled_at = ?, status = ?,
+               parsed_title = CASE WHEN ? THEN NULL ELSE parsed_title END,
+               parsed_year = CASE WHEN ? THEN NULL ELSE parsed_year END,
+               candidates = CASE WHEN ? THEN '[]' ELSE candidates END,
+               review_reason = CASE WHEN ? THEN NULL ELSE review_reason END,
+               error_message = CASE WHEN ? THEN NULL ELSE error_message END,
                updated_at = ?, last_seen_at = ?
            WHERE id = ?`,
         )
@@ -349,11 +363,24 @@ export class LibraryWatcher {
           observation.signature,
           mediaType,
           sampledAt,
+          organizedStatus,
+          Number(changed),
+          Number(changed),
+          Number(changed),
+          Number(changed),
+          Number(changed),
           now,
           now,
           existing.id,
         );
       this.publishInboxItem(existing.id);
+      return;
+    }
+
+    if (observation.organized) {
+      this.database
+        .prepare('UPDATE inbox_items SET last_seen_at = ? WHERE id = ?')
+        .run(now, existing.id);
       return;
     }
 
@@ -763,6 +790,7 @@ async function observeVideo(
   sourcePath: string,
   videoPaths: string[],
   videoPath: string | null = sourcePath,
+  organized = false,
 ): Promise<ObservedFile | null> {
   const snapshots: Array<{ path: string; size: number; mtimeMs: number }> = [];
   for (const path of videoPaths.slice().sort()) {
@@ -789,6 +817,7 @@ async function observeVideo(
     videoPath,
     videoPaths,
     signature: JSON.stringify(snapshots),
+    organized,
   };
 }
 

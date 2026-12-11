@@ -53,6 +53,7 @@ export const InboxStatusSchema = z.enum([
   'needs_review',
   'error',
   'missing',
+  'organized',
 ]);
 
 /**
@@ -120,6 +121,8 @@ export const ApiLibraryFolderSchema = z.object({
   folderPath: z.string().min(1),
   videoPaths: z.array(z.string().min(1)).min(1),
   companions: z.array(z.string().min(1)),
+  organized: z.boolean(),
+  missingFiles: z.array(z.enum(['NFO', 'Poster', 'Fanart'])),
   inboxItemId: z.string().uuid().nullable(),
   posterUrl: z.string().nullable().optional(),
   title: z.string().nullable().optional(),

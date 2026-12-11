@@ -183,6 +183,32 @@ describe('LibraryWatcher', () => {
     }
   });
 
+  it('keeps a single-video movie folder organized and out of recognition', async () => {
+    const fixture = await createFixture();
+    const folder = join(fixture.libraryRoot, 'Amber Coast (2004)');
+    try {
+      await mkdir(folder);
+      await writeFile(join(folder, 'Amber.Coast.2004.mkv'), 'video bytes');
+
+      await fixture.watcher.pollOnce();
+      await fixture.watcher.waitForIdle();
+
+      expect(listInboxItems(fixture.database)).toMatchObject([
+        {
+          sourcePath: 'Amber Coast (2004)/Amber.Coast.2004.mkv',
+          status: 'organized',
+          accepted: false,
+          candidates: [],
+        },
+      ]);
+      expect(fixture.requests).toEqual([]);
+    } finally {
+      await fixture.watcher.stop();
+      fixture.database.close();
+      await rm(fixture.temporaryDirectory, { recursive: true, force: true });
+    }
+  });
+
   it('does not count repeated scans faster than the configured poll interval', async () => {
     const fixture = await createFixture();
     try {

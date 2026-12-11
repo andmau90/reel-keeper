@@ -121,6 +121,8 @@ describe('inbox API and SSE', () => {
           {
             folderPath,
             videoPaths: [videoPath],
+            organized: true,
+            missingFiles: ['NFO', 'Poster', 'Fanart'],
             inboxItemId: item.id,
           },
         ],

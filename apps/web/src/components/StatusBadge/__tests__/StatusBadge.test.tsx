@@ -13,6 +13,7 @@ describe('StatusBadge', () => {
     ['needs_review', 'Revisione'],
     ['error', 'Errore'],
     ['missing', 'Non trovato'],
+    ['organized', 'Già organizzato'],
   ])('preserves the label and CSS class for %s', (status, label) => {
     render(<StatusBadge status={InboxStatusSchema.parse(status)} />);
     expect(screen.getByText(label)).toHaveClass(`status-${status}`);

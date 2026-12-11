@@ -75,7 +75,9 @@ export const DetailPage = ({
   const canRematch =
     item.videoPath !== null &&
     (item.accepted ||
-      ['candidates_found', 'needs_review', 'error'].includes(item.status));
+      ['organized', 'candidates_found', 'needs_review', 'error'].includes(
+        item.status,
+      ));
 
   return (
     <section>

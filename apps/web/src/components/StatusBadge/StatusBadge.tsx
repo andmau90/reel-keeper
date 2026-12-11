@@ -14,6 +14,7 @@ const statusLabel = (status: ApiInboxItem['status']): string => {
     needs_review: 'Revisione',
     error: 'Errore',
     missing: 'Non trovato',
+    organized: 'Già organizzato',
   };
   return labels[status];
 };
@@ -23,11 +24,13 @@ export const StatusBadge = ({ status }: StatusBadgeProps) => (
     tone={
       status === 'error'
         ? 'danger'
-        : status === 'needs_review' || status === 'candidates_found'
-          ? 'warning'
-          : status === 'processing' || status === 'queued'
-            ? 'info'
-            : 'neutral'
+        : status === 'organized'
+          ? 'success'
+          : status === 'needs_review' || status === 'candidates_found'
+            ? 'warning'
+            : status === 'processing' || status === 'queued'
+              ? 'info'
+              : 'neutral'
     }
     className={`status-badge status-${status}`}
   >
