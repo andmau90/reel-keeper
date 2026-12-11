@@ -20,6 +20,7 @@ import { App } from '../App.js';
 import type { ReactElement } from 'react';
 import { ThemeProvider } from '../../design-system/theme/ThemeProvider/ThemeProvider';
 import { createStorage } from '../../test-utils/createStorage';
+import { mockDialog } from '../../test-utils/mockDialog';
 
 const render = (ui: ReactElement) => renderUI(ui, { wrapper: ThemeProvider });
 
@@ -187,6 +188,7 @@ const jsonResponse = (body: unknown, status = 200): Response => {
 describe('App', () => {
   beforeEach(() => {
     vi.stubGlobal('localStorage', createStorage());
+    mockDialog();
   });
 
   afterEach(() => {
@@ -300,13 +302,13 @@ describe('App', () => {
   it('shows the saved-settings confirmation at the top and clears it when settings change', async () => {
     mockApi();
     window.history.replaceState({}, '', '/settings');
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
     render(<App />);
     const pollInterval = await screen.findByLabelText(
       'Intervallo scansioni (secondi)',
     );
     fireEvent.change(pollInterval, { target: { value: '8' } });
     fireEvent.click(screen.getByRole('button', { name: 'Salva impostazioni' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Conferma' }));
     const message = await screen.findByText(/Impostazioni salvate/);
     expect(message.closest('.settings-save-alert')).toBeInTheDocument();
     expect(
@@ -317,6 +319,36 @@ describe('App', () => {
 
     fireEvent.change(pollInterval, { target: { value: '9' } });
     expect(screen.queryByText(/Impostazioni salvate/)).not.toBeInTheDocument();
+  });
+
+  it('requires explicit approval before restarting the server', async () => {
+    const fetchMock = mockApi(inboxItem, [], [], inboxItem, {
+      restartRequired: true,
+      restartAvailable: true,
+    });
+    window.history.replaceState({}, '', '/settings');
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Riavvia' }));
+    expect(screen.getByRole('dialog')).toHaveTextContent(
+      'Riavviare il server per applicare le impostazioni salvate?',
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Annulla' }));
+    expect(fetchMock).not.toHaveBeenCalledWith(
+      '/api/server/restart',
+      expect.anything(),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Riavvia' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Conferma' }));
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        '/api/server/restart',
+        expect.objectContaining({
+          method: 'POST',
+          body: JSON.stringify({ approved: true }),
+        }),
+      ),
+    );
+    expect(await screen.findByRole('alert')).toHaveTextContent('Not found.');
   });
 
   it('shows live analysis, saving and organization in the header and clears disconnected activity', async () => {
@@ -579,7 +611,6 @@ describe('App', () => {
 
   it('edits metadata with explicit approval and locks changed fields', async () => {
     const fetchMock = mockApi();
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
     render(<App />);
 
     fireEvent.click(await screen.findByText('Amber Coast'));
@@ -591,6 +622,11 @@ describe('App', () => {
     expect(titleInput).toHaveValue('Manual title');
 
     fireEvent.click(screen.getByRole('button', { name: 'Salva modifiche' }));
+    expect(fetchMock).not.toHaveBeenCalledWith(
+      `/api/inbox/${itemId}/metadata`,
+      expect.objectContaining({ method: 'PUT' }),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Conferma' }));
     expect(
       await screen.findByText(
         'Metadati salvati e registrati nella cronologia.',
@@ -610,6 +646,74 @@ describe('App', () => {
     );
   });
 
+  it('keeps unsaved metadata when either editor-close confirmation is cancelled', async () => {
+    mockApi();
+    window.history.replaceState({}, '', `/inbox/${itemId}`);
+    render(<App />);
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Modifica metadati' }),
+    );
+    const title = await screen.findByRole('textbox', { name: 'Titolo' });
+    fireEvent.change(title, { target: { value: 'Manual title' } });
+    for (const label of ['Chiudi', 'Chiudi editor']) {
+      fireEvent.click(screen.getByRole('button', { name: label, exact: true }));
+      expect(screen.getByRole('dialog')).toHaveTextContent(
+        'Chiudere senza salvare le modifiche ai metadati?',
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Annulla' }));
+      expect(title).toHaveValue('Manual title');
+    }
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Chiudi', exact: true }),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Conferma' }));
+    await waitFor(() => expect(title).not.toBeInTheDocument());
+  });
+
+  it.each([
+    ['movie', 'Accetto questo abbinamento'],
+    ['episode', 'Accetto questa serie'],
+  ] as const)(
+    'does not accept a %s candidate without explicit approval',
+    async (mediaType, message) => {
+      const item: ApiInboxItem = {
+        ...inboxItem,
+        mediaType,
+        season: mediaType === 'episode' ? 1 : null,
+        episode: mediaType === 'episode' ? 2 : null,
+      };
+      const fetchMock = mockApi(item, [], [], item);
+      window.history.replaceState({}, '', `/inbox/${itemId}`);
+      render(<App />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Accetta' }));
+      expect(screen.getByRole('dialog')).toHaveTextContent(message);
+      expect(fetchMock).not.toHaveBeenCalledWith(
+        `/api/inbox/${itemId}/accept`,
+        expect.anything(),
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Annulla' }));
+      expect(fetchMock).not.toHaveBeenCalledWith(
+        `/api/inbox/${itemId}/accept`,
+        expect.anything(),
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Accetta' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Conferma' }));
+      await waitFor(() =>
+        expect(fetchMock).toHaveBeenCalledWith(
+          `/api/inbox/${itemId}/accept`,
+          expect.objectContaining({
+            method: 'POST',
+            body: JSON.stringify({
+              tmdbId: 33,
+              organize: true,
+              approved: true,
+            }),
+          }),
+        ),
+      );
+    },
+  );
+
   it('displays operation history and asks before undoing a batch', async () => {
     const batch: ApiHistoryBatch = {
       id: '4b104e2c-8e42-4bc2-8d62-45b1aa12d0c8',
@@ -628,14 +732,20 @@ describe('App', () => {
       ],
     };
     const fetchMock = mockApi(inboxItem, [batch]);
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
     render(<App />);
 
     fireEvent.click(await screen.findByRole('button', { name: 'Cronologia' }));
     expect(await screen.findByText('Scrittura NFO')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Annulla' }));
 
-    expect(confirm).toHaveBeenCalledOnce();
+    expect(screen.getByRole('dialog')).toHaveTextContent(
+      "I file modificati dopo l'operazione non verranno sovrascritti.",
+    );
+    expect(fetchMock).not.toHaveBeenCalledWith(
+      `/api/history/${batch.id}/undo`,
+      expect.anything(),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Conferma' }));
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith(
         `/api/history/${batch.id}/undo`,

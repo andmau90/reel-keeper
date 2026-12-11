@@ -37,7 +37,7 @@ Private CSS and tests live beside it, with tests in its direct `__tests__` child
 | `Badge`         | Neutral, info, success, warning, or danger status label.                                                                                                               |
 | `Surface`       | Shared card/container; supports div, section, article, aside and padding variants.                                                                                     |
 | `Alert`         | Info, success, warning, danger feedback; danger uses `role="alert"`, other tones use `role="status"`. Supports an accessible dismiss action.                           |
-| `ConfirmDialog` | Themed modal confirmation with explicit approval, cancellation, Escape support, and focus management; pair with `useConfirm` for asynchronous decisions.             |
+| `ConfirmDialog` | Themed modal confirmation with explicit approval, cancellation, Escape support, and focus management; pair with `useConfirm` for asynchronous decisions.               |
 | `FormField`     | Labelled control wrapper with optional description and error. Requires `htmlFor`.                                                                                      |
 | `TextInput`     | Native input props/ref with consistent appearance and `invalid` state.                                                                                                 |
 | `TextArea`      | Native textarea props/ref with consistent appearance and `invalid` state.                                                                                              |

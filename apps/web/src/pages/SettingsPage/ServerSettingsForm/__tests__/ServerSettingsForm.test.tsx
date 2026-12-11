@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ApiSettingsResponse } from '@reelkeeper/shared';
 import { ServerSettingsForm } from '../ServerSettingsForm';
+import { mockDialog } from '../../../../test-utils/mockDialog';
 
 const initial: ApiSettingsResponse = {
   restartAvailable: false,
@@ -33,6 +34,7 @@ const json = (body: unknown, status = 200) =>
   });
 
 describe('ServerSettingsForm', () => {
+  beforeEach(mockDialog);
   afterEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
@@ -45,7 +47,6 @@ describe('ServerSettingsForm', () => {
       .mockResolvedValueOnce(json(response))
       .mockResolvedValueOnce(json({ ...response, restartRequired: true }));
     vi.stubGlobal('fetch', fetch);
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
     const onSettingsChange = vi.fn();
     const onSaveAvailabilityChange = vi.fn();
     const onSaveStatusChange = vi.fn();
@@ -67,6 +68,11 @@ describe('ServerSettingsForm', () => {
       screen.getByRole('heading', { name: 'Configurazione libreria' }),
     ).toBeInTheDocument();
     fireEvent.submit(screen.getByRole('form', { name: 'Impostazioni server' }));
+    expect(fetch).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Conferma' }));
+    await waitFor(() =>
+      expect(onSaveStatusChange).toHaveBeenLastCalledWith(true),
+    );
     expect(fetch).toHaveBeenCalledTimes(2);
     expect(onSettingsChange).toHaveBeenCalledWith({
       ...response,
@@ -113,7 +119,6 @@ describe('ServerSettingsForm', () => {
       .mockResolvedValueOnce(json(initial))
       .mockResolvedValueOnce(json(updated));
     vi.stubGlobal('fetch', fetch);
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
     const onSettingsChange = vi.fn();
     render(
       <ServerSettingsForm
@@ -138,6 +143,8 @@ describe('ServerSettingsForm', () => {
       target: { value: 'synthetic-new-token' },
     });
     fireEvent.submit(screen.getByRole('form', { name: 'Impostazioni server' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Conferma' }));
+    await waitFor(() => expect(onSettingsChange).toHaveBeenCalledWith(updated));
     expect(fetch).toHaveBeenLastCalledWith(
       '/api/settings',
       expect.objectContaining({
@@ -163,7 +170,6 @@ describe('ServerSettingsForm', () => {
       .mockResolvedValueOnce(json(response))
       .mockResolvedValueOnce(json(response));
     vi.stubGlobal('fetch', fetch);
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
     render(
       <ServerSettingsForm
         onSettingsChange={vi.fn()}
@@ -175,6 +181,8 @@ describe('ServerSettingsForm', () => {
       await screen.findByLabelText('Cartella della libreria'),
     ).toHaveAttribute('readonly');
     fireEvent.submit(screen.getByRole('form', { name: 'Impostazioni server' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Conferma' }));
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
     const request = fetch.mock.calls[1][1];
     expect(JSON.parse(request.body)).not.toHaveProperty('tmdbAccessToken');
     expect(JSON.parse(request.body).approved).toBe(true);
@@ -183,7 +191,6 @@ describe('ServerSettingsForm', () => {
   it('does not save when confirmation is cancelled or values are invalid', async () => {
     const fetch = vi.fn().mockResolvedValue(json(initial));
     vi.stubGlobal('fetch', fetch);
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
     render(
       <ServerSettingsForm
         onSettingsChange={vi.fn()}
@@ -193,7 +200,7 @@ describe('ServerSettingsForm', () => {
     );
     await screen.findByLabelText('Cartella della libreria');
     fireEvent.submit(screen.getByRole('form', { name: 'Impostazioni server' }));
-    expect(confirm).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole('button', { name: 'Annulla' }));
     expect(fetch).toHaveBeenCalledTimes(1);
     fireEvent.change(screen.getByLabelText('Intervallo scansioni (secondi)'), {
       target: { value: '0' },
@@ -201,7 +208,7 @@ describe('ServerSettingsForm', () => {
     fireEvent.submit(screen.getByRole('form', { name: 'Impostazioni server' }));
     expect(screen.getByRole('alert')).toHaveTextContent('tempi interi');
     expect(fetch).toHaveBeenCalledTimes(1);
-    expect(confirm).toHaveBeenCalledOnce();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
   it('surfaces load errors and supports retrying without hiding the failure', async () => {
@@ -235,7 +242,6 @@ describe('ServerSettingsForm', () => {
         json({ error: 'La libreria contiene elementi.' }, 409),
       );
     vi.stubGlobal('fetch', fetch);
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
     render(
       <ServerSettingsForm
         onSettingsChange={vi.fn()}
@@ -245,6 +251,7 @@ describe('ServerSettingsForm', () => {
     );
     await screen.findByLabelText('Cartella della libreria');
     fireEvent.submit(screen.getByRole('form', { name: 'Impostazioni server' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Conferma' }));
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'La libreria contiene elementi.',
     );

@@ -31,6 +31,7 @@
   --motion-fast: 160ms;
   --shadow-card: 0 2px 8px rgb(0 0 0 / 4%);
   --shadow-raised: 0 8px 24px rgb(0 0 0 / 10%);
+  --color-overlay: rgb(0 0 0 / 55%);
 }
 
 :root,

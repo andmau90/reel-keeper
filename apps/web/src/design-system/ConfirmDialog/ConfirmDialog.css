@@ -11,7 +11,7 @@
 }
 
 .ds-confirm-dialog::backdrop {
-  background: rgb(0 0 0 / 55%);
+  background: var(--color-overlay);
 }
 
 .ds-confirm-dialog h2 {

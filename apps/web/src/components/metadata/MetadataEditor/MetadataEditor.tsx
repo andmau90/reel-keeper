@@ -90,7 +90,9 @@ export const MetadataEditor = ({ item, onCancel }: MetadataEditorProps) => {
   const closeEditor = async () => {
     if (
       isDirty &&
-      !(await confirmation.confirm('Chiudere senza salvare le modifiche ai metadati?'))
+      !(await confirmation.confirm(
+        'Chiudere senza salvare le modifiche ai metadati?',
+      ))
     )
       return;
     onCancel();

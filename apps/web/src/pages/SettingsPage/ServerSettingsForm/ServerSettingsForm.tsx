@@ -10,6 +10,8 @@ import { Button } from '../../../design-system/Button/Button';
 import { FormField } from '../../../design-system/FormField/FormField';
 import { Surface } from '../../../design-system/Surface/Surface';
 import { TextInput } from '../../../design-system/TextInput/TextInput';
+import { ConfirmDialog } from '../../../design-system/ConfirmDialog/ConfirmDialog';
+import { useConfirm } from '../../../design-system/ConfirmDialog/useConfirm';
 import { LoadingState } from '../../../components/LoadingState/LoadingState';
 import { errorMessage, requestJson } from '../../../utils/api';
 import './ServerSettingsForm.css';
@@ -25,6 +27,7 @@ export const ServerSettingsForm = ({
   onSaveAvailabilityChange,
   onSaveStatusChange,
 }: ServerSettingsFormProps) => {
+  const confirmation = useConfirm();
   const id = useId();
   const [settings, setSettings] = useState<ApiSettingsResponse | null>(null);
   const [libraryRoot, setLibraryRoot] = useState('');
@@ -81,9 +84,9 @@ export const ServerSettingsForm = ({
       return;
     }
     if (
-      !window.confirm(
+      !(await confirmation.confirm(
         'Salvare le impostazioni server? Saranno applicate al prossimo riavvio. Il cambio libreria non sposta i file.',
-      )
+      ))
     )
       return;
     setIsSaving(true);
@@ -284,6 +287,13 @@ export const ServerSettingsForm = ({
             </fieldset>
           </form>
         </>
+      )}
+      {confirmation.message !== null && (
+        <ConfirmDialog
+          message={confirmation.message}
+          onCancel={() => confirmation.respond(false)}
+          onConfirm={() => confirmation.respond(true)}
+        />
       )}
     </div>
   );
