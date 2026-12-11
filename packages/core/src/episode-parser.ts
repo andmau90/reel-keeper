@@ -5,6 +5,9 @@ export interface ParsedEpisodeName extends ParsedMovieName {
   episode: number;
   reviewReason: 'ambiguous_year' | 'missing_year' | null;
   multipleEpisodes: boolean;
+  numbering: 'season_episode' | 'date' | 'absolute';
+  date?: string;
+  absoluteEpisode?: number;
 }
 
 const EPISODE_TOKEN =
@@ -14,11 +17,35 @@ const EPISODE_TOKEN =
 export function parseEpisodeFilename(input: string): ParsedEpisodeName | null {
   const segments = input.replaceAll('\\', '/').split('/');
   const filename = segments.at(-1) ?? '';
-  const match = EPISODE_TOKEN.exec(filename);
-  if (!match) return null;
-  const season = Number(match[1] ?? match[3]);
-  const episode = Number(match[2] ?? match[4]);
-  let title = filename.slice(0, match.index).replace(/[\s._-]+$/g, '');
+  let match = EPISODE_TOKEN.exec(filename);
+  let numbering: ParsedEpisodeName['numbering'] = 'season_episode';
+  let date: string | undefined;
+  let absoluteEpisode: number | undefined;
+  let matchIndex = match?.index;
+  if (!match) {
+    const dateMatch = /\b((?:19|20)\d{2})[-_.](\d{2})[-_.](\d{2})\b/.exec(
+      filename,
+    );
+    if (dateMatch) {
+      date = `${dateMatch[1]}-${dateMatch[2]}-${dateMatch[3]}`;
+      numbering = 'date';
+      matchIndex = dateMatch.index;
+    } else {
+      const absoluteMatch =
+        /(?:^|[\s._-])(?:episode[\s._-]*|e)(\d{1,4})(?=$|[\s._-])/i.exec(
+          filename,
+        );
+      if (absoluteMatch) {
+        absoluteEpisode = Number(absoluteMatch[1]);
+        numbering = 'absolute';
+        matchIndex = absoluteMatch.index;
+      }
+    }
+  }
+  if (!match && !date && absoluteEpisode === undefined) return null;
+  const season = match ? Number(match[1] ?? match[3]) : 0;
+  const episode = match ? Number(match[2] ?? match[4]) : (absoluteEpisode ?? 1);
+  let title = filename.slice(0, matchIndex ?? 0).replace(/[\s._-]+$/g, '');
   if (!title) {
     const parents = segments
       .slice(0, -1)
@@ -33,12 +60,18 @@ export function parseEpisodeFilename(input: string): ParsedEpisodeName | null {
     extension: null,
     reviewReason: 'missing_year' as const,
   };
-  const suffix = filename.slice(match.index + match[0].length);
+  const suffix =
+    match && matchIndex !== undefined
+      ? filename.slice(matchIndex + match[0].length)
+      : filename.slice(matchIndex ?? 0);
   return {
     ...parsed,
     extension: /\.(\w+)$/.exec(filename)?.[1]?.toLowerCase() ?? null,
     season,
     episode,
+    numbering,
+    ...(date ? { date } : {}),
+    ...(absoluteEpisode !== undefined ? { absoluteEpisode } : {}),
     multipleEpisodes:
       /^(?:e\d|[\s._-]+(?:e\d|s\d+e\d|\d+x\d)|-\d{1,3}(?=$|[\s._-]))/i.test(
         suffix,

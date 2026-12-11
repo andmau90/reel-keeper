@@ -205,19 +205,34 @@ export function createServer(options: ServerOptions = {}) {
     },
   );
 
-  server.get('/api/inbox', async (_request, reply) => {
-    if (!options.database) {
-      return reply.code(503).send(
-        ApiErrorResponseSchema.parse({
-          error: 'Inbox database is not configured.',
-        }),
-      );
-    }
+  server.get<{ Querystring: { limit?: string; offset?: string } }>(
+    '/api/inbox',
+    async (request, reply) => {
+      if (!options.database) {
+        return reply.code(503).send(
+          ApiErrorResponseSchema.parse({
+            error: 'Inbox database is not configured.',
+          }),
+        );
+      }
 
-    return ApiInboxListResponseSchema.parse({
-      items: listInboxItems(options.database).map(toApiInboxItem),
-    });
-  });
+      const limit = Math.min(
+        100,
+        Math.max(1, Number.parseInt(request.query.limit ?? '100', 10) || 100),
+      );
+      const offset = Math.max(
+        0,
+        Number.parseInt(request.query.offset ?? '0', 10) || 0,
+      );
+      const items = listInboxItems(options.database).slice(
+        offset,
+        offset + limit,
+      );
+      return ApiInboxListResponseSchema.parse({
+        items: items.map(toApiInboxItem),
+      });
+    },
+  );
 
   server.get<{ Params: { id: string } }>(
     '/api/inbox/:id',
@@ -710,6 +725,131 @@ export function createServer(options: ServerOptions = {}) {
           .code(404)
           .send(ApiErrorResponseSchema.parse({ error: 'Artwork not found.' }));
       }
+    },
+  );
+
+  server.post('/api/inbox/retry', async (_request, reply) => {
+    if (!options.database) {
+      return reply.code(503).send(
+        ApiErrorResponseSchema.parse({
+          error: 'Retry is not configured.',
+        }),
+      );
+    }
+    const now = new Date().toISOString();
+    const result = options.database
+      .prepare(
+        `UPDATE inbox_items
+         SET status = 'queued', error_message = NULL, updated_at = ?
+         WHERE status = 'error' AND video_path IS NOT NULL`,
+      )
+      .run(now);
+    options.database
+      .prepare(
+        `INSERT INTO recognition_jobs (
+           inbox_id, attempt_count, next_attempt_at, last_error, updated_at
+         )
+         SELECT id, 0, NULL, NULL, ?
+         FROM inbox_items
+         WHERE status = 'queued'
+         ON CONFLICT(inbox_id) DO UPDATE SET
+           attempt_count = recognition_jobs.attempt_count + 1,
+           next_attempt_at = NULL,
+           last_error = NULL,
+           updated_at = excluded.updated_at`,
+      )
+      .run(now);
+    return reply.send({ retried: result.changes });
+  });
+
+  server.post<{ Params: { id: string }; Body: unknown }>(
+    '/api/inbox/:id/override',
+    async (request, reply) => {
+      if (!options.database) {
+        return reply.code(503).send(
+          ApiErrorResponseSchema.parse({
+            error: 'Overrides are not configured.',
+          }),
+        );
+      }
+      const body =
+        request.body && typeof request.body === 'object'
+          ? (request.body as Record<string, unknown>)
+          : {};
+      const tmdbId =
+        typeof body.tmdbId === 'number' && Number.isInteger(body.tmdbId)
+          ? body.tmdbId
+          : 0;
+      const title = typeof body.title === 'string' ? body.title.trim() : '';
+      if (tmdbId <= 0 || !title) {
+        return reply.code(400).send(
+          ApiErrorResponseSchema.parse({
+            error: 'tmdbId and title are required for a manual match.',
+          }),
+        );
+      }
+      const item = getInboxItem(options.database, request.params.id);
+      if (!item) {
+        return reply
+          .code(404)
+          .send(
+            ApiErrorResponseSchema.parse({ error: 'Inbox item not found.' }),
+          );
+      }
+      const sourceKey =
+        item.mediaType === 'episode'
+          ? ((item.videoPath ?? item.sourcePath)
+              .replaceAll('\\', '/')
+              .split('/')
+              .slice(0, -1)
+              .filter((segment) => !/^season[\s._-]*\d+$/i.test(segment))
+              .at(-1) ?? item.sourcePath)
+          : item.sourcePath;
+      const now = new Date().toISOString();
+      options.database
+        .prepare(
+          `INSERT INTO media_overrides (
+             media_type, source_key, tmdb_id, title, created_at, updated_at
+           ) VALUES (?, ?, ?, ?, ?, ?)
+           ON CONFLICT(media_type, source_key) DO UPDATE SET
+             tmdb_id = excluded.tmdb_id,
+             title = excluded.title,
+             updated_at = excluded.updated_at`,
+        )
+        .run(item.mediaType, sourceKey, tmdbId, title, now, now);
+      const candidate = {
+        candidate: {
+          id: tmdbId,
+          title,
+          originalTitle: title,
+          year: item.parsedYear,
+          overview: '',
+          posterPath: null,
+          backdropPath: null,
+        },
+        titleScore: 100,
+        score: 100,
+        yearMatch: 'exact',
+      };
+      options.database
+        .prepare(
+          `UPDATE inbox_items
+           SET candidates = ?, status = 'candidates_found',
+               parsed_title = ?, review_reason = NULL,
+               error_message = NULL, updated_at = ?
+           WHERE id = ?`,
+        )
+        .run(JSON.stringify([candidate]), title, now, item.id);
+      const updated = getInboxItem(options.database, item.id);
+      if (!updated) {
+        return reply
+          .code(404)
+          .send(
+            ApiErrorResponseSchema.parse({ error: 'Inbox item disappeared.' }),
+          );
+      }
+      options.inboxEvents?.publish(updated);
+      return ApiInboxItemSchema.parse(toApiInboxItem(updated));
     },
   );
 

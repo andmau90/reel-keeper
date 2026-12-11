@@ -10,6 +10,9 @@ export const ServerSettingsValuesSchema = z.object({
   pollIntervalSeconds: seconds,
   stabilitySeconds: z.number().int().positive(),
   tmdbTokenConfigured: z.boolean(),
+  automaticWrites: z.boolean().default(true),
+  paused: z.boolean().default(false),
+  exclusions: z.array(z.string().trim().min(1).max(4096)).default([]),
 });
 
 /** Validates explicit, restart-required server preference updates. */
@@ -18,6 +21,9 @@ export const ApiSettingsUpdateRequestSchema = z.strictObject({
   pollIntervalSeconds: seconds,
   stabilitySeconds: seconds,
   tmdbAccessToken: accessToken.optional(),
+  automaticWrites: z.boolean().optional(),
+  paused: z.boolean().optional(),
+  exclusions: z.array(z.string().trim().min(1).max(4096)).max(1000).optional(),
   approved: z.literal(true),
 });
 

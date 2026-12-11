@@ -328,6 +328,18 @@ export const App = () => {
     }
   };
 
+  const retryInboxErrors = async () => {
+    try {
+      const response = await fetch('/api/inbox/retry', { method: 'POST' });
+      if (!response.ok) throw new Error('Impossibile riprovare gli elementi.');
+      const inbox = await requestJson('/api/inbox', ApiInboxListResponseSchema);
+      setItems(inbox.items);
+      setError(null);
+    } catch (requestError) {
+      setError(errorMessage(requestError));
+    }
+  };
+
   const activeSection =
     route.page === 'detail'
       ? route.from === 'library-tv' || route.from === 'library-movies'
@@ -370,6 +382,7 @@ export const App = () => {
               items={items}
               isLoading={isLoading}
               onOpen={(id) => navigate(`/inbox/${encodeURIComponent(id)}`)}
+              onRetry={() => void retryInboxErrors()}
             />
           )}
           {route.page === 'library' && (

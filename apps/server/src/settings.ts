@@ -61,6 +61,9 @@ const readOverrides = (
       libraryRoot: parsedSettings.libraryRoot,
       pollIntervalSeconds: parsedSettings.pollIntervalSeconds,
       stabilitySeconds: parsedSettings.stabilitySeconds,
+      automaticWrites: parsedSettings.automaticWrites ?? true,
+      paused: parsedSettings.paused ?? false,
+      exclusions: parsedSettings.exclusions ?? [],
       ...(parsedSettings.tmdbAccessToken !== undefined
         ? { tmdbAccessToken: parsedSettings.tmdbAccessToken }
         : {}),
@@ -97,6 +100,9 @@ export const loadRuntimeSettings = (
     stabilitySeconds:
       overrides?.stabilitySeconds ??
       Number(environment.WATCHER_STABILITY_SECONDS?.trim() || 15),
+    automaticWrites: overrides?.automaticWrites ?? true,
+    paused: overrides?.paused ?? false,
+    exclusions: overrides?.exclusions ?? [],
   };
 };
 
@@ -135,6 +141,9 @@ export class ServerSettings {
       libraryRoot: config.libraryRoot,
       pollIntervalSeconds: config.watcherPollIntervalMs / 1000,
       stabilitySeconds: runtime.stabilitySeconds,
+      automaticWrites: runtime.automaticWrites,
+      paused: runtime.paused,
+      exclusions: runtime.exclusions,
     };
     const bound = database
       .prepare<[], { value: string }>(
@@ -181,12 +190,18 @@ export class ServerSettings {
       pollIntervalSeconds: config.watcherPollIntervalMs / 1000,
       stabilitySeconds,
       tmdbTokenConfigured: Boolean(accessToken),
+      automaticWrites: this.runtime.automaticWrites,
+      paused: this.runtime.paused,
+      exclusions: this.runtime.exclusions,
     };
     const saved = {
       libraryRoot: this.saved.libraryRoot,
       pollIntervalSeconds: this.saved.pollIntervalSeconds,
       stabilitySeconds: this.saved.stabilitySeconds,
       tmdbTokenConfigured: Boolean(this.saved.tmdbAccessToken ?? accessToken),
+      automaticWrites: this.saved.automaticWrites ?? true,
+      paused: this.saved.paused ?? false,
+      exclusions: this.saved.exclusions ?? [],
     };
     const tokenChangePending =
       this.saved.tmdbAccessToken !== undefined &&
@@ -200,7 +215,10 @@ export class ServerSettings {
         tokenChangePending ||
         !sameDirectory(saved.libraryRoot, active.libraryRoot) ||
         saved.pollIntervalSeconds !== active.pollIntervalSeconds ||
-        saved.stabilitySeconds !== active.stabilitySeconds,
+        saved.stabilitySeconds !== active.stabilitySeconds ||
+        saved.automaticWrites !== active.automaticWrites ||
+        saved.paused !== active.paused ||
+        JSON.stringify(saved.exclusions) !== JSON.stringify(active.exclusions),
       canChangeLibrary: this.isLibraryEmpty(),
       dataDirectory: config.dataDirectory,
       listenHost: config.listenHost,
@@ -251,6 +269,10 @@ export class ServerSettings {
       libraryRoot,
       pollIntervalSeconds: request.pollIntervalSeconds,
       stabilitySeconds: request.stabilitySeconds,
+      automaticWrites:
+        request.automaticWrites ?? this.saved.automaticWrites ?? true,
+      paused: request.paused ?? this.saved.paused ?? false,
+      exclusions: request.exclusions ?? this.saved.exclusions ?? [],
       ...(this.saved.tmdbAccessToken !== undefined
         ? { tmdbAccessToken: this.saved.tmdbAccessToken }
         : {}),

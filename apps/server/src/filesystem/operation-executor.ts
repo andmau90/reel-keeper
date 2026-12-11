@@ -102,6 +102,85 @@ export class OperationExecutor {
   }
 
   /**
+   * Reconciles batches left in transitional states by an interrupted process.
+   *
+   * Completed operations are reversed in reverse order. The batch is marked
+   * undone when recovery succeeds, or partial_undo when filesystem conflicts
+   * prevent a complete rollback.
+   */
+  async reconcileInterruptedBatches(): Promise<{
+    recovered: number;
+    partial: number;
+  }> {
+    const root = await realpath(this.libraryRoot);
+    const batches = this.database
+      .prepare<[], { id: string; status: string }>(
+        `SELECT id, status
+         FROM operation_batches
+         WHERE status IN ('pending', 'failed', 'partial_failure', 'undoing', 'partial_undo')
+         ORDER BY created_at`,
+      )
+      .all();
+    let recovered = 0;
+    let partial = 0;
+
+    for (const batch of batches) {
+      const operations = this.database
+        .prepare<[string], StoredOperation>(
+          `SELECT id, type, source_path, destination_path,
+                  requires_intermediate_rename, status, backup_path,
+                  backup_exists, backup_hash, output_hash
+           FROM operations
+           WHERE batch_id = ? AND status = 'completed'
+           ORDER BY sequence DESC`,
+        )
+        .all(batch.id);
+
+      this.database
+        .prepare(
+          `UPDATE operation_batches
+           SET status = 'undoing', error_message = NULL
+           WHERE id = ?`,
+        )
+        .run(batch.id);
+
+      try {
+        for (const operation of operations) {
+          await this.undoOperation(root, operation);
+          this.database
+            .prepare(
+              `UPDATE operations
+               SET status = 'undone', undone_at = ?
+               WHERE id = ?`,
+            )
+            .run(new Date().toISOString(), operation.id);
+        }
+        this.database
+          .prepare(
+            `UPDATE operation_batches
+             SET status = 'undone', undone_at = ?, error_message = NULL
+             WHERE id = ?`,
+          )
+          .run(new Date().toISOString(), batch.id);
+        this.restoreMetadataState(batch.id);
+        this.restoreInboxMoveState(batch.id);
+        recovered++;
+      } catch (error) {
+        this.database
+          .prepare(
+            `UPDATE operation_batches
+             SET status = 'partial_undo', error_message = ?
+             WHERE id = ?`,
+          )
+          .run(errorMessage(error), batch.id);
+        partial++;
+      }
+    }
+
+    return { recovered, partial };
+  }
+
+  /**
    * Applies an approved plan and records all operations before changing files.
    *
    * @param plan Dry-run plan produced by the core package.
@@ -974,7 +1053,6 @@ function validateRelativePath(relativePath: string): string[] {
   if (
     !relativePath ||
     relativePath.includes('\\') ||
-    segments.length > 3 ||
     segments.some(
       (segment) =>
         !segment ||

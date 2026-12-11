@@ -1,4 +1,5 @@
 import type { ApiInboxItem } from '@reelkeeper/shared';
+import { useState } from 'react';
 import { EmptyState } from '../../components/EmptyState/EmptyState';
 import { LoadingState } from '../../components/LoadingState/LoadingState';
 import { PageHeading } from '../../components/PageHeading/PageHeading';
@@ -7,15 +8,24 @@ import { formatEpisode } from '../../utils/formatters';
 import { Button } from '../../design-system/Button/Button';
 import { Badge } from '../../design-system/Badge/Badge';
 import { Surface } from '../../design-system/Surface/Surface';
+import { TextInput } from '../../design-system/TextInput/TextInput';
 import './InboxPage.css';
 
 interface InboxPageProps {
   items: ApiInboxItem[];
   isLoading: boolean;
   onOpen: (id: string) => void;
+  onRetry?: () => void;
 }
 
-export const InboxPage = ({ items, isLoading, onOpen }: InboxPageProps) => {
+export const InboxPage = ({
+  items,
+  isLoading,
+  onOpen,
+  onRetry,
+}: InboxPageProps) => {
+  const [query, setQuery] = useState('');
+  const [status, setStatus] = useState<'all' | 'error' | 'needs_review'>('all');
   const visibleItems = items
     .filter(
       (item) =>
@@ -23,6 +33,12 @@ export const InboxPage = ({ items, isLoading, onOpen }: InboxPageProps) => {
         item.status !== 'organized' &&
         !item.accepted,
     )
+    .filter((item) =>
+      `${item.parsedTitle ?? ''} ${item.sourcePath}`
+        .toLowerCase()
+        .includes(query.toLowerCase()),
+    )
+    .filter((item) => status === 'all' || item.status === status)
     .slice()
     .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
 
@@ -34,7 +50,33 @@ export const InboxPage = ({ items, isLoading, onOpen }: InboxPageProps) => {
         description="Sopra il 90% il film viene accettato e organizzato automaticamente. Gli altri risultati richiedono revisione."
       >
         <Badge>{visibleItems.length} ELEMENTI</Badge>
+        {onRetry && (
+          <Button variant="secondary" onClick={onRetry}>
+            Riprova tutti gli errori
+          </Button>
+        )}
       </PageHeading>
+      <div className="inbox-toolbar">
+        <TextInput
+          aria-label="Cerca nella inbox"
+          placeholder="Cerca titolo o file"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+        />
+        {(['all', 'error', 'needs_review'] as const).map((value) => (
+          <Button
+            key={value}
+            variant={status === value ? 'primary' : 'secondary'}
+            onClick={() => setStatus(value)}
+          >
+            {value === 'all'
+              ? 'Tutti'
+              : value === 'error'
+                ? 'Errori'
+                : 'Da revisionare'}
+          </Button>
+        ))}
+      </div>
       {isLoading ? (
         <LoadingState />
       ) : visibleItems.length === 0 ? (

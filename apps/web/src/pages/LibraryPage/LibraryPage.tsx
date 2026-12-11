@@ -3,12 +3,14 @@ import type {
   ApiLibraryLooseFile,
   ApiLibrarySeries,
 } from '@reelkeeper/shared';
+import { useState } from 'react';
 import { EmptyState } from '../../components/EmptyState/EmptyState';
 import { LoadingState } from '../../components/LoadingState/LoadingState';
 import { PageHeading } from '../../components/PageHeading/PageHeading';
 import { MovieCard } from '../../components/library/MovieCard/MovieCard';
 import { SeriesCard } from '../../components/library/SeriesCard/SeriesCard';
 import { Button } from '../../design-system/Button/Button';
+import { TextInput } from '../../design-system/TextInput/TextInput';
 import './LibraryPage.css';
 
 interface LibraryPageProps {
@@ -29,50 +31,87 @@ export const LibraryPage = ({
   isLoading,
   onOpen,
   onRefresh,
-}: LibraryPageProps) => (
-  <section>
-    <PageHeading
-      eyebrow="ARCHIVIO"
-      title={category === 'movies' ? 'Film' : 'Serie TV'}
-      description={
-        category === 'movies'
-          ? 'Film organizzati nella libreria.'
-          : 'Serie TV raggruppate per stagione ed episodio.'
-      }
-    >
-      <Button onClick={onRefresh}>
-        <span aria-hidden="true">↻</span> Aggiorna
-      </Button>
-    </PageHeading>
-    {isLoading ? (
-      <LoadingState />
-    ) : category === 'movies' ? (
-      folders.length === 0 && looseFiles.length === 0 ? (
+}: LibraryPageProps) => {
+  const [query, setQuery] = useState('');
+  const needle = query.trim().toLowerCase();
+  const visibleLooseFiles = looseFiles
+    .filter((file) =>
+      `${file.videoPath} ${file.title ?? ''}`.toLowerCase().includes(needle),
+    )
+    .slice()
+    .sort((left, right) => left.videoPath.localeCompare(right.videoPath));
+  const visibleFolders = folders
+    .filter((folder) =>
+      `${folder.folderPath} ${folder.title ?? ''}`
+        .toLowerCase()
+        .includes(needle),
+    )
+    .slice()
+    .sort((left, right) => left.folderPath.localeCompare(right.folderPath));
+  const visibleSeries = series
+    .filter((show) =>
+      `${show.title} ${show.key}`.toLowerCase().includes(needle),
+    )
+    .slice()
+    .sort((left, right) => left.title.localeCompare(right.title));
+
+  return (
+    <section>
+      <PageHeading
+        eyebrow="ARCHIVIO"
+        title={category === 'movies' ? 'Film' : 'Serie TV'}
+        description={
+          category === 'movies'
+            ? 'Film organizzati nella libreria.'
+            : 'Serie TV raggruppate per stagione ed episodio.'
+        }
+      >
+        <Button onClick={onRefresh}>
+          <span aria-hidden="true">↻</span> Aggiorna
+        </Button>
+      </PageHeading>
+      <div className="library-toolbar">
+        <TextInput
+          aria-label="Cerca nella libreria"
+          placeholder="Cerca titolo o percorso"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+        />
+      </div>
+      {isLoading ? (
+        <LoadingState />
+      ) : category === 'movies' ? (
+        visibleFolders.length === 0 && visibleLooseFiles.length === 0 ? (
+          <EmptyState
+            title="Nessun film in libreria"
+            description="Le cartelle e i file film appariranno qui."
+          />
+        ) : (
+          <div className="library-grid">
+            {visibleLooseFiles.map((file) => (
+              <MovieCard key={file.videoPath} movie={file} onOpen={onOpen} />
+            ))}
+            {visibleFolders.map((folder) => (
+              <MovieCard
+                key={folder.folderPath}
+                movie={folder}
+                onOpen={onOpen}
+              />
+            ))}
+          </div>
+        )
+      ) : visibleSeries.length === 0 ? (
         <EmptyState
-          title="Nessun film in libreria"
-          description="Le cartelle e i file film appariranno qui."
+          title="Nessuna serie TV in libreria"
+          description="Le serie organizzate appariranno qui."
         />
       ) : (
-        <div className="library-grid">
-          {looseFiles.map((file) => (
-            <MovieCard key={file.videoPath} movie={file} onOpen={onOpen} />
+        <section className="series-library" aria-label="Serie TV">
+          {visibleSeries.map((show) => (
+            <SeriesCard key={show.key} show={show} onOpen={onOpen} />
           ))}
-          {folders.map((folder) => (
-            <MovieCard key={folder.folderPath} movie={folder} onOpen={onOpen} />
-          ))}
-        </div>
-      )
-    ) : series.length === 0 ? (
-      <EmptyState
-        title="Nessuna serie TV in libreria"
-        description="Le serie organizzate appariranno qui."
-      />
-    ) : (
-      <section className="series-library" aria-label="Serie TV">
-        {series.map((show) => (
-          <SeriesCard key={show.key} show={show} onOpen={onOpen} />
-        ))}
-      </section>
-    )}
-  </section>
-);
+        </section>
+      )}
+    </section>
+  );
+};

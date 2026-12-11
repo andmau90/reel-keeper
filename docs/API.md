@@ -218,7 +218,7 @@ Candidate objects now also include `overview`, `posterPath`, and
 
 ### `GET /api/library`
 
-Returns movie folders, loose movie videos and grouped TV series. The bounded
+Returns movie folders, loose movie videos and grouped TV series. Nested
 scan includes direct show/season subfolders without following symlinks.
 
 Response shape:

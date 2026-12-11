@@ -47,6 +47,12 @@ async function runServer(): Promise<void> {
       config.libraryRoot,
       config.dataDirectory,
     );
+    const recovery = await operationExecutor.reconcileInterruptedBatches();
+    if (recovery.recovered > 0 || recovery.partial > 0) {
+      console.warn(
+        `Operation recovery: ${recovery.recovered} recovered, ${recovery.partial} partial.`,
+      );
+    }
     const metadataWriter = new MovieMetadataWriter(
       database,
       config.libraryRoot,
@@ -60,6 +66,9 @@ async function runServer(): Promise<void> {
       provider: tmdb,
       pollIntervalMs: config.watcherPollIntervalMs,
       stablePolls: config.watcherStablePolls,
+      paused: runtime.paused,
+      automaticWrites: runtime.automaticWrites,
+      exclusions: runtime.exclusions,
       acceptCandidate: async (item, tmdbId) => {
         const result = await acceptInboxCandidate(
           {

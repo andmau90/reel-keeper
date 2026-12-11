@@ -102,6 +102,9 @@ export class LibraryWatcher {
   private timer: NodeJS.Timeout | undefined;
   private pollPromise: Promise<void> | undefined;
   private workerPromise: Promise<void> | undefined;
+  private paused: boolean;
+  private automaticWrites: boolean;
+  private readonly exclusions: string[];
 
   /**
    * Creates the watcher and its single-worker recognition queue.
@@ -120,6 +123,9 @@ export class LibraryWatcher {
     inboxEvents?: InboxEventBus;
     acceptCandidate?: (item: InboxItem, tmdbId: number) => Promise<void>;
     now?: () => number;
+    paused?: boolean;
+    automaticWrites?: boolean;
+    exclusions?: string[];
   }) {
     if (
       !Number.isSafeInteger(options.pollIntervalMs) ||
@@ -146,6 +152,9 @@ export class LibraryWatcher {
     this.inboxEvents = options.inboxEvents;
     this.acceptCandidate = options.acceptCandidate;
     this.now = options.now ?? Date.now;
+    this.paused = options.paused ?? false;
+    this.automaticWrites = options.automaticWrites ?? true;
+    this.exclusions = options.exclusions ?? [];
   }
 
   /**
@@ -181,6 +190,18 @@ export class LibraryWatcher {
       this.timer = undefined;
     }
     await this.waitForIdle();
+  }
+
+  setPaused(paused: boolean): void {
+    this.paused = paused;
+  }
+
+  setAutomaticWrites(enabled: boolean): void {
+    this.automaticWrites = enabled;
+  }
+
+  setExclusions(exclusions: string[]): void {
+    this.exclusions.splice(0, this.exclusions.length, ...exclusions);
   }
 
   /**
@@ -227,6 +248,9 @@ export class LibraryWatcher {
     const observations: ObservedFile[] = [];
 
     for (const entry of scan.entries) {
+      const entryPath =
+        entry.kind === 'loose_file' ? entry.sourcePath : entry.folderPath;
+      if (this.isExcluded(entryPath)) continue;
       if (entry.kind === 'loose_file') {
         const observation = await observeVideo(root, entry.sourcePath, [
           entry.sourcePath,
@@ -257,9 +281,7 @@ export class LibraryWatcher {
         sourcePath,
         moviePaths,
         moviePaths.length === 1 ? sourcePath : null,
-        entry.folderPath.indexOf('/') === -1 &&
-          entry.videoPaths.length === 1 &&
-          moviePaths.length === 1,
+        entry.videoPaths.length === 1 && moviePaths.length === 1,
       );
       if (observation) {
         observations.push(observation);
@@ -425,6 +447,9 @@ export class LibraryWatcher {
   }
 
   private startWorker(): void {
+    if (this.paused) {
+      return;
+    }
     if (this.workerPromise) {
       return;
     }
@@ -467,7 +492,7 @@ export class LibraryWatcher {
   }
 
   private async acceptHighConfidenceItems(): Promise<void> {
-    if (!this.acceptCandidate) {
+    if (!this.acceptCandidate || !this.automaticWrites) {
       return;
     }
     await this.pollPromise;
@@ -614,6 +639,28 @@ export class LibraryWatcher {
     } catch (error) {
       this.onError(toError(error));
     }
+  }
+
+  private isExcluded(path: string): boolean {
+    const normalized = path.replaceAll('\\', '/').toLowerCase();
+    return this.exclusions.some((pattern) => {
+      const normalizedPattern = pattern
+        .replaceAll('\\', '/')
+        .replace(/[/]+$/, '')
+        .toLowerCase();
+      if (!normalizedPattern) return false;
+      if (normalizedPattern.includes('*') || normalizedPattern.includes('?')) {
+        const escaped = normalizedPattern
+          .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+          .replaceAll('*', '.*')
+          .replaceAll('?', '.');
+        return new RegExp(`^${escaped}(?:/.*)?$`).test(normalized);
+      }
+      return (
+        normalized === normalizedPattern ||
+        normalized.startsWith(`${normalizedPattern}/`)
+      );
+    });
   }
 
   private hasQueuedItems(): boolean {
@@ -840,7 +887,6 @@ function parseCandidates(serialized: string): ScoredMovieCandidate[] {
 function validateVideoPath(videoPath: string): string[] {
   const segments = videoPath.split('/');
   if (
-    segments.length > 3 ||
     segments.some(
       (segment) =>
         !segment ||

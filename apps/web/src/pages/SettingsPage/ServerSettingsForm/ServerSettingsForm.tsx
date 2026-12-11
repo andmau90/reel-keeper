@@ -10,6 +10,8 @@ import { Button } from '../../../design-system/Button/Button';
 import { FormField } from '../../../design-system/FormField/FormField';
 import { Surface } from '../../../design-system/Surface/Surface';
 import { TextInput } from '../../../design-system/TextInput/TextInput';
+import { TextArea } from '../../../design-system/TextArea/TextArea';
+import { Checkbox } from '../../../design-system/Checkbox/Checkbox';
 import { ConfirmDialog } from '../../../design-system/ConfirmDialog/ConfirmDialog';
 import { useConfirm } from '../../../design-system/ConfirmDialog/useConfirm';
 import { LoadingState } from '../../../components/LoadingState/LoadingState';
@@ -34,6 +36,9 @@ export const ServerSettingsForm = ({
   const [pollInterval, setPollInterval] = useState('');
   const [stability, setStability] = useState('');
   const [token, setToken] = useState('');
+  const [automaticWrites, setAutomaticWrites] = useState(true);
+  const [paused, setPaused] = useState(false);
+  const [exclusions, setExclusions] = useState('');
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -52,6 +57,9 @@ export const ServerSettingsForm = ({
         setLibraryRoot(response.saved.libraryRoot);
         setPollInterval(String(response.saved.pollIntervalSeconds));
         setStability(String(response.saved.stabilitySeconds));
+        setAutomaticWrites(response.saved.automaticWrites);
+        setPaused(response.saved.paused);
+        setExclusions(response.saved.exclusions.join('\n'));
         onSettingsChange(response);
       })
       .catch((cause: unknown) => {
@@ -74,6 +82,12 @@ export const ServerSettingsForm = ({
       libraryRoot,
       pollIntervalSeconds: Number(pollInterval),
       stabilitySeconds: Number(stability),
+      automaticWrites,
+      paused,
+      exclusions: exclusions
+        .split(/\r?\n/)
+        .map((value) => value.trim())
+        .filter(Boolean),
       ...(token.trim() ? { tmdbAccessToken: token.trim() } : {}),
       approved: true,
     });
@@ -105,6 +119,9 @@ export const ServerSettingsForm = ({
       setPollInterval(String(response.saved.pollIntervalSeconds));
       setStability(String(response.saved.stabilitySeconds));
       setToken('');
+      setAutomaticWrites(response.saved.automaticWrites);
+      setPaused(response.saved.paused);
+      setExclusions(response.saved.exclusions.join('\n'));
       onSaveStatusChange(true);
       onSettingsChange(response);
     } catch (cause) {
@@ -153,6 +170,14 @@ export const ServerSettingsForm = ({
                 ) * settings.active.pollIntervalSeconds}{' '}
                 secondi
               </dd>
+              <dt>Scritture automatiche</dt>
+              <dd>
+                {settings.active.automaticWrites ? 'Attive' : 'Disattivate'}
+              </dd>
+              <dt>Importazione</dt>
+              <dd>{settings.active.paused ? 'In pausa' : 'Attiva'}</dd>
+              <dt>Esclusioni</dt>
+              <dd>{settings.active.exclusions.length}</dd>
               <dt>Token TMDB attivo</dt>
               <dd>
                 {settings.active.tmdbTokenConfigured
@@ -205,6 +230,52 @@ export const ServerSettingsForm = ({
                   . Il token è un segreto sul server: proteggi l’accesso a
                   questa pagina e alla cartella dati.
                 </p>
+              </Surface>
+              <Surface
+                as="section"
+                aria-labelledby={`${id}-import-heading`}
+                className="server-settings-section"
+              >
+                <h2 id={`${id}-import-heading`}>Controlli importazione</h2>
+                <Checkbox
+                  checked={paused}
+                  onChange={(event) => {
+                    setPaused(event.target.checked);
+                    onSaveStatusChange(false);
+                  }}
+                  label="Metti l'importazione in pausa"
+                />
+                <p className="muted-copy">
+                  Il watcher continuerà a osservare i file ma non avvierà il
+                  riconoscimento.
+                </p>
+                <Checkbox
+                  checked={automaticWrites}
+                  onChange={(event) => {
+                    setAutomaticWrites(event.target.checked);
+                    onSaveStatusChange(false);
+                  }}
+                  label="Consenti scritture automatiche"
+                />
+                <p className="muted-copy">
+                  Se disattivato, i match oltre il 90% restano in revisione.
+                </p>
+                <FormField
+                  label="Esclusioni"
+                  htmlFor={`${id}-exclusions`}
+                  description="Una cartella o pattern per riga, ad esempio Downloads/Cartella oppure TV/*."
+                >
+                  <TextArea
+                    id={`${id}-exclusions`}
+                    rows={4}
+                    value={exclusions}
+                    aria-describedby={`${id}-exclusions-description`}
+                    onChange={(event) => {
+                      setExclusions(event.target.value);
+                      onSaveStatusChange(false);
+                    }}
+                  />
+                </FormField>
               </Surface>
               <Surface
                 as="section"

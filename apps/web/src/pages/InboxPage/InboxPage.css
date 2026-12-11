@@ -1,6 +1,25 @@
 .inbox-list {
   overflow: hidden;
 }
+.inbox-toolbar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
+}
+.inbox-toolbar input {
+  max-width: 360px;
+}
+@media (max-width: 620px) {
+  .inbox-toolbar {
+    align-items: stretch;
+    flex-wrap: wrap;
+  }
+  .inbox-toolbar input {
+    max-width: none;
+    width: 100%;
+  }
+}
 .inbox-row {
   display: grid;
   width: 100%;

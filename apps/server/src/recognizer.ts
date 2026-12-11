@@ -39,6 +39,7 @@ export interface MovieRecognitionResult {
     | 'no_candidates'
     | 'unparseable_filename'
     | 'multiple_episodes'
+    | 'unsupported_episode_numbering'
     | 'ambiguous_series'
     | 'invalid_episode'
     | null;
@@ -57,6 +58,14 @@ export async function recognizeMovieFilename(
 ): Promise<MovieRecognitionResult> {
   const episode = parseEpisodeFilename(filename);
   if (episode) {
+    if (episode.numbering !== 'season_episode') {
+      return {
+        parsed: episode,
+        candidates: [],
+        status: 'needs_review',
+        reviewReason: 'unsupported_episode_numbering',
+      };
+    }
     if (episode.episode === 0)
       return {
         parsed: episode,

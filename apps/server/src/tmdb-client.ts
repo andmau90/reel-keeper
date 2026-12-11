@@ -274,7 +274,7 @@ export class TmdbClient {
     }
 
     this.accessToken = options.accessToken;
-    this.fetcher = options.fetcher ?? fetch;
+    this.fetcher = withRetry(options.fetcher ?? fetch);
     this.cacheTtlMs = cacheTtlMs;
     this.now = options.now ?? Date.now;
     this.cache = options.cache ?? new MemoryTmdbSearchCache();
@@ -631,6 +631,35 @@ export class TmdbClient {
     return response.json();
   }
 }
+
+const withRetry =
+  (fetcher: typeof fetch): typeof fetch =>
+  async (input, init) => {
+    let lastResponse: Response | undefined;
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      let response: Response;
+      try {
+        response = await fetcher(input, init);
+      } catch (error) {
+        if (attempt === 3) throw error;
+        await new Promise((resolve) => setTimeout(resolve, 250 * 2 ** attempt));
+        continue;
+      }
+      lastResponse = response;
+      if (response.status !== 408 && response.status < 500) {
+        return response;
+      }
+      if (attempt === 3) return response;
+      const retryAfter = response.headers.get('retry-after');
+      const seconds = retryAfter ? Number(retryAfter) : 0;
+      const delay =
+        response.status === 429 && Number.isFinite(seconds) && seconds >= 0
+          ? Math.max(250, seconds * 1000)
+          : 250 * 2 ** attempt;
+      await new Promise((resolve) => setTimeout(resolve, delay));
+    }
+    return lastResponse as Response;
+  };
 
 function toSearchResult(
   result: z.infer<typeof TmdbSearchResponseSchema>['results'][number],

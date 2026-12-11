@@ -685,7 +685,6 @@ function parseVideoPath(videoPath: string): {
   const segments = videoPath.split('/');
   if (
     segments.length < 1 ||
-    segments.length > 3 ||
     segments.some(
       (segment) =>
         !segment ||

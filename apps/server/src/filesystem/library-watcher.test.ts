@@ -63,6 +63,38 @@ async function createFixture(
 }
 
 describe('LibraryWatcher', () => {
+  it('records nested TV and movie paths without a three-segment limit', async () => {
+    const fixture = await createFixture();
+    const nestedDirectory = join(
+      fixture.libraryRoot,
+      'ZZQXQ Deep Echoes (2091)',
+      'Extra',
+      'Nidificata',
+      'Stagione 03',
+    );
+    try {
+      await mkdir(nestedDirectory, { recursive: true });
+      await writeFile(
+        join(nestedDirectory, 'ZZQXQ Deep Echoes S03E01.webm'),
+        'nested episode',
+      );
+      await fixture.watcher.pollOnce();
+      await fixture.watcher.waitForIdle();
+
+      expect(listInboxItems(fixture.database)[0]).toMatchObject({
+        sourcePath:
+          'ZZQXQ Deep Echoes (2091)/Extra/Nidificata/Stagione 03/ZZQXQ Deep Echoes S03E01.webm',
+        videoPath:
+          'ZZQXQ Deep Echoes (2091)/Extra/Nidificata/Stagione 03/ZZQXQ Deep Echoes S03E01.webm',
+        mediaType: 'episode',
+      });
+    } finally {
+      await fixture.watcher.stop();
+      fixture.database.close();
+      await rm(fixture.temporaryDirectory, { recursive: true, force: true });
+    }
+  });
+
   it.each([89, 90, 91, 100])(
     'automatically accepts score %i only when strictly above 90',
     async (score) => {

@@ -1,7 +1,5 @@
 import { lstat, readdir, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
-import { parseEpisodeFilename } from '@reelkeeper/core';
-
 const VIDEO_EXTENSIONS = new Set([
   '.mkv',
   '.mp4',
@@ -121,12 +119,7 @@ export async function scanLibrary(
     existingPaths.push(...childPaths);
 
     const videoNames = folderEntries
-      .filter(
-        (entry) =>
-          entry.isFile() &&
-          isVideoFile(entry.name) &&
-          (depth === 1 || parseEpisodeFilename(`${folderPath}/${entry.name}`)),
-      )
+      .filter((entry) => entry.isFile() && isVideoFile(entry.name))
       .map((entry) => entry.name);
     const fileNames = folderEntries
       .filter((entry) => entry.isFile())
@@ -144,7 +137,7 @@ export async function scanLibrary(
         videoPaths: videoNames.map((name) => `${folderPath}/${name}`),
         companions: companions.map((name) => `${folderPath}/${name}`),
       });
-    if (depth < 2) {
+    if (depth < 8) {
       for (const entry of folderEntries) {
         if (entry.isDirectory())
           await scanFolder(`${folderPath}/${entry.name}`, depth + 1);

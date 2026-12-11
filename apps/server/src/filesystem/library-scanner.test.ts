@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { scanLibrary } from './library-scanner.js';
 
 describe('scanLibrary', () => {
-  it('scans loose files and one-level movie folders without recursion', async () => {
+  it('scans loose files and arbitrarily nested movie folders', async () => {
     const temporaryDirectory = await mkdtemp(
       join(tmpdir(), 'reelkeeper-scanner-'),
     );
@@ -41,17 +41,16 @@ describe('scanLibrary', () => {
           videoPaths: ['Existing Movie/Existing Movie.mkv'],
           companions: ['Existing Movie/poster.jpg'],
         },
+        {
+          kind: 'existing_folder',
+          folderPath: 'Nested/Child',
+          videoPaths: ['Nested/Child/Hidden.Movie.mkv'],
+          companions: [],
+        },
       ]);
       expect(result.existingPaths).toContain(
         'Existing Movie/Existing Movie.mkv',
       );
-      expect(
-        result.entries.some(
-          (entry) =>
-            entry.kind === 'loose_file' &&
-            entry.sourcePath.includes('Hidden.Movie'),
-        ),
-      ).toBe(false);
     } finally {
       await rm(temporaryDirectory, { recursive: true, force: true });
     }
