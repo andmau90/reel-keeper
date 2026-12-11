@@ -13,6 +13,8 @@ videos.
 - [HTTP API](docs/API.md): endpoints, payloads, SSE events, and status codes.
 - [Development and operations](docs/DEVELOPMENT.md): local setup, test commands,
   troubleshooting, data layout, backups, and deployment notes.
+- [Library readiness](docs/READINESS.md): current limitations and priorities
+  before unattended management of a large mixed movie and TV collection.
 
 ## Requirements
 
