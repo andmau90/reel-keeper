@@ -20,6 +20,7 @@ import { DetailPage } from '../pages/DetailPage/DetailPage';
 import { HistoryPage } from '../pages/HistoryPage/HistoryPage';
 import { InboxPage } from '../pages/InboxPage/InboxPage';
 import { LibraryPage } from '../pages/LibraryPage/LibraryPage';
+import { SettingsPage } from '../pages/SettingsPage/SettingsPage';
 
 const upsertItem = (
   items: ApiInboxItem[],
@@ -245,6 +246,7 @@ export const App = () => {
             />
           )}
           {route.page === 'history' && <HistoryPage />}
+          {route.page === 'settings' && <SettingsPage />}
         </div>
       </main>
     </div>

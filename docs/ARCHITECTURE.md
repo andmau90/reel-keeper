@@ -115,8 +115,8 @@ and test files are not component modules.
 Button, Badge, Surface, Alert, Spinner, and form-control primitives. Features
 compose these controls rather than duplicating their visual behavior.
 `main.tsx` loads the foundations and wraps App in ThemeProvider. Theme state and
-its shared hook live under `design-system/theme`; ThemeSwitcher in the activity
-header selects system, light, or dark appearance. The preference persists in
+its shared hook live under `design-system/theme`; ThemeSwitcher on the Settings
+page (`/settings`, Impostazioni in navigation) selects system, light, or dark appearance. The preference persists in
 localStorage and synchronizes across tabs. See `docs/DESIGN-SYSTEM.md` for APIs,
 field accessibility, style ownership, and theme behavior.
 
@@ -310,11 +310,12 @@ current recognition state is primarily stored in `inbox_items`.
 
 ## Frontend state
 
-The React application has three main routes:
+The React application has four main routes:
 
 - `/inbox`: pending review and recognition results;
 - `/library`: shallow library folder scan;
 - `/history`: latest operation batches and undo controls;
+- `/settings`: browser appearance preferences;
 - `/inbox/:id` or `/library/:id`: item detail view.
 
 It initially loads `/api/inbox` and `/api/library`, and maintains live updates

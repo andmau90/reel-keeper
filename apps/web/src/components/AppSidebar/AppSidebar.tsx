@@ -3,7 +3,7 @@ import { Badge } from '../../design-system/Badge/Badge';
 import './AppSidebar.css';
 
 interface AppSidebarProps {
-  activeSection: 'inbox' | 'library' | 'history';
+  activeSection: 'inbox' | 'library' | 'history' | 'settings';
   inboxCount: number;
   isConnected: boolean;
   onNavigate: (path: string) => void;
@@ -65,6 +65,20 @@ export const AppSidebar = ({
           ◷
         </span>
         <span>Cronologia</span>
+      </Button>
+      <Button
+        variant="ghost"
+        aria-current={activeSection === 'settings' ? 'page' : undefined}
+        className={
+          activeSection === 'settings' ? 'nav-item active' : 'nav-item'
+        }
+        onClick={() => onNavigate('/settings')}
+        type="button"
+      >
+        <span className="nav-icon" aria-hidden="true">
+          ⚙
+        </span>
+        <span>Impostazioni</span>
       </Button>
     </nav>
     <div className="sidebar-bottom">

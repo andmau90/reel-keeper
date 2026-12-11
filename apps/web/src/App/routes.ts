@@ -2,6 +2,7 @@ export type Route =
   | { page: 'inbox' }
   | { page: 'library' }
   | { page: 'history' }
+  | { page: 'settings' }
   | { page: 'detail'; id: string; from: 'inbox' | 'library' };
 
 export const readRoute = (): Route => {
@@ -9,6 +10,9 @@ export const readRoute = (): Route => {
     .split('/')
     .filter(Boolean)
     .map(decodeURIComponent);
+  if (segments[0] === 'settings') {
+    return { page: 'settings' };
+  }
   if (segments[0] === 'history') {
     return { page: 'history' };
   }

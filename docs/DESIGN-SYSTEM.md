@@ -43,7 +43,7 @@ Private CSS and tests live beside it, with tests in its direct `__tests__` child
 | `Select`        | Native select props/ref and options, with an `invalid` state.                                                                                                          |
 | `Checkbox`      | Native checkbox props/ref and required visible `label`.                                                                                                                |
 | `ThemeProvider` | Resolves, applies, persists, and synchronizes the theme preference.                                                                                                    |
-| `ThemeSwitcher` | Labelled Italian theme selector used in the activity header.                                                                                                           |
+| `ThemeSwitcher` | Labelled Italian theme selector used on the Settings page (`/settings`, Impostazioni in navigation).                                                                   |
 
 Domain-specific components such as StatusBadge and MetadataInput remain in
 `components`; they translate domain meaning into these shared primitives.

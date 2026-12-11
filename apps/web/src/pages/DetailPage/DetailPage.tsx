@@ -85,7 +85,7 @@ export const DetailPage = ({
           <p className="detail-file">{item.videoPath ?? item.sourcePath}</p>
         </div>
         <div className="detail-actions">
-          <StatusBadge status={item.status} />
+          {!item.accepted && <StatusBadge status={item.status} />}
           <Button
             disabled={!item.videoPath}
             onClick={() => {

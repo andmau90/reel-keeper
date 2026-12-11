@@ -147,6 +147,66 @@ describe('App', () => {
     window.history.pushState({}, '', '/');
   });
 
+  it('moves appearance preferences to settings and keeps the selected theme across navigation', async () => {
+    mockApi();
+    render(<App />);
+    await screen.findByText('Amber Coast');
+    expect(
+      screen.queryByRole('combobox', { name: 'Aspetto' }),
+    ).not.toBeInTheDocument();
+    expect(
+      within(screen.getByRole('banner')).queryByText('Aspetto'),
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Impostazioni' }));
+    expect(window.location.pathname).toBe('/settings');
+    expect(
+      screen.getByRole('heading', { name: 'Impostazioni' }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Impostazioni' }),
+    ).toHaveAttribute('aria-current', 'page');
+    fireEvent.change(screen.getByRole('combobox', { name: 'Aspetto' }), {
+      target: { value: 'dark' },
+    });
+    expect(document.documentElement).toHaveAttribute('data-theme', 'dark');
+    expect(localStorage.getItem('reelkeeper.theme')).toBe('dark');
+
+    fireEvent.click(screen.getByRole('button', { name: /Inbox/ }));
+    expect(
+      screen.queryByRole('combobox', { name: 'Aspetto' }),
+    ).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Impostazioni' }));
+    expect(screen.getByRole('combobox', { name: 'Aspetto' })).toHaveValue(
+      'dark',
+    );
+  });
+
+  it('supports direct settings URLs and browser navigation back to settings', async () => {
+    mockApi();
+    window.history.replaceState({}, '', '/settings');
+    localStorage.setItem('reelkeeper.theme', 'light');
+    render(<App />);
+    expect(
+      screen.getByRole('heading', { name: 'Impostazioni' }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: 'Aspetto' })).toHaveValue(
+      'light',
+    );
+    fireEvent.click(screen.getByRole('button', { name: /Inbox/ }));
+    await screen.findByText('Amber Coast');
+    act(() => {
+      window.history.replaceState({}, '', '/settings');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    expect(
+      screen.getByRole('heading', { name: 'Impostazioni' }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: 'Aspetto' })).toHaveValue(
+      'light',
+    );
+  });
+
   it('shows live analysis, saving and organization in the header and clears disconnected activity', async () => {
     mockApi();
     class MockEventSource extends EventTarget {
@@ -249,6 +309,29 @@ describe('App', () => {
       window.history.pushState({}, '', `/inbox/${itemId}`);
       render(<App />);
       expect(await screen.findByText(message)).toBeInTheDocument();
+    },
+  );
+
+  it.each([false, true])(
+    'shows the review badge in detail only for unaccepted items (accepted: %s)',
+    async (accepted) => {
+      mockApi(inboxItem, [], [], {
+        ...inboxItem,
+        accepted,
+        acceptedTmdbId: accepted ? 33 : null,
+      });
+      window.history.replaceState({}, '', `/inbox/${itemId}?from=library`);
+      render(<App />);
+
+      await screen.findByRole('heading', { name: 'Amber Coast' });
+      if (accepted) {
+        expect(screen.queryByText('Da verificare')).not.toBeInTheDocument();
+      } else {
+        expect(screen.getByText('Da verificare')).toBeInTheDocument();
+      }
+      expect(
+        screen.getByRole('button', { name: 'Modifica metadati' }),
+      ).toBeEnabled();
     },
   );
 
