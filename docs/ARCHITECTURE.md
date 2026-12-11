@@ -301,6 +301,12 @@ Each completed operation has an output hash. Undo:
 - stops safely if it encounters a conflict or damaged backup;
 - records `partial_undo` when only part of a batch could be reversed.
 
+Removing a movie, episode video, or associated file requires explicit approval.
+Individual files and complete movie folders are moved into `.reelkeeper-trash`
+inside the library as reversible history operations. The scanner hides this
+reserved directory, and undo restores content only if the original path is
+still available.
+
 An execution failure automatically reverses completed operations in reverse
 order. The batch is marked `failed` or `partial_failure` according to whether
 rollback completed.

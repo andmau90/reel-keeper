@@ -18,9 +18,14 @@ interface DetailPageProps {
   item: ApiInboxItem | undefined;
   isLoading: boolean;
   isRematching: boolean;
+  associatedFiles: string[];
+  isDeletingFiles: boolean;
   acceptingCandidateId: number | null;
+  isDeletingMovie: boolean;
   onBack: () => void;
   onRematch: () => void;
+  onDeleteFiles: (paths: string[]) => void;
+  onDeleteMovie: () => void;
   onAccept: (tmdbId: number) => void;
 }
 
@@ -45,9 +50,14 @@ export const DetailPage = ({
   item,
   isLoading,
   isRematching,
+  associatedFiles,
+  isDeletingFiles,
   acceptingCandidateId,
+  isDeletingMovie,
   onBack,
   onRematch,
+  onDeleteFiles,
+  onDeleteMovie,
   onAccept,
 }: DetailPageProps) => {
   const confirmation = useConfirm();
@@ -105,6 +115,17 @@ export const DetailPage = ({
           >
             {isEditing ? 'Chiudi editor' : 'Modifica metadati'}
           </Button>
+          {item.mediaType === 'movie' && item.videoPath && (
+            <Button
+              variant="danger"
+              isLoading={isDeletingMovie}
+              disabled={isDeletingMovie}
+              onClick={onDeleteMovie}
+              type="button"
+            >
+              {isDeletingMovie ? 'Spostamento…' : 'Elimina'}
+            </Button>
+          )}
           <Button
             variant="primary"
             isLoading={isRematching}
@@ -151,6 +172,48 @@ export const DetailPage = ({
 
         <SourceInfo item={item} />
       </div>
+      <Surface as="section" className="associated-files">
+        <div className="section-title">
+          <div>
+            <span className="page-eyebrow">LIBRERIA</span>
+            <h2>File associati</h2>
+          </div>
+        </div>
+        {associatedFiles.length === 0 ? (
+          <p className="muted-copy">Nessun file associato a questo video.</p>
+        ) : (
+          <ul className="associated-file-list">
+            {associatedFiles.map((path) => (
+              <li key={path}>
+                <span>{path}</span>
+                <Button
+                  variant="danger"
+                  size="icon"
+                  disabled={isDeletingFiles}
+                  onClick={() => onDeleteFiles([path])}
+                  aria-label={`Elimina ${path === item.videoPath ? (item.mediaType === 'episode' ? 'episodio' : 'film') : 'file'} ${path}`}
+                  title="Elimina"
+                  type="button"
+                >
+                  <svg
+                    aria-hidden="true"
+                    viewBox="0 0 24 24"
+                    width="18"
+                    height="18"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.8"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  >
+                    <path d="M3 6h18M8 6V4h8v2m3 0-1 14H6L5 6m4 4v6m6-6v6" />
+                  </svg>
+                </Button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Surface>
       {isEditing && item.videoPath && (
         <MetadataEditor item={item} onCancel={() => setIsEditing(false)} />
       )}

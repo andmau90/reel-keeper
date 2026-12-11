@@ -4,7 +4,10 @@ import { parseEpisodeFilename } from '@reelkeeper/core';
 import type { ApiLibrarySeries } from '@reelkeeper/shared';
 import type { SqliteDatabase } from '../db/connection.js';
 import { listInboxItems } from './library-watcher.js';
-import type { LibraryScanResult } from './library-scanner.js';
+import {
+  linkedCompanionsForVideo,
+  type LibraryScanResult,
+} from './library-scanner.js';
 import { resolveSafeLibraryPath } from './library-paths.js';
 import { readKodiNfo } from '../kodi-nfo.js';
 
@@ -21,6 +24,17 @@ export async function listLibrarySeries(
   const paths = scan.entries.flatMap((entry) =>
     entry.kind === 'loose_file' ? [entry.sourcePath] : entry.videoPaths,
   );
+  const companionsByVideo = new Map<string, string[]>();
+  for (const entry of scan.entries) {
+    const videoPaths =
+      entry.kind === 'loose_file' ? [entry.sourcePath] : entry.videoPaths;
+    for (const path of videoPaths) {
+      companionsByVideo.set(
+        path,
+        linkedCompanionsForVideo(entry.companions, path),
+      );
+    }
+  }
   for (const path of paths) {
     const parsed = parseEpisodeFilename(path);
     if (!parsed) continue;
@@ -65,6 +79,7 @@ export async function listLibrarySeries(
     season.episodes.push({
       episode: parsed.episode,
       videoPath: path,
+      companions: companionsByVideo.get(path) ?? [],
       inboxItemId: item?.id ?? null,
       accepted: item?.accepted ?? false,
       title: episodeTitle,

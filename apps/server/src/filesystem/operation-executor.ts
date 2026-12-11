@@ -881,14 +881,15 @@ async function assertSafeParent(
   relativePath: string,
 ): Promise<void> {
   const segments = validateRelativePath(relativePath);
-  if (segments.length < 2) {
-    return;
-  }
-
-  const parent = resolve(root, segments[0] ?? '');
-  const parentInfo = await lstat(parent);
-  if (parentInfo.isSymbolicLink() || !parentInfo.isDirectory()) {
-    throw new Error(`Unsafe movie-folder path: ${segments[0]}`);
+  let parent = root;
+  for (const [index, segment] of segments.slice(0, -1).entries()) {
+    parent = resolve(parent, segment);
+    const parentInfo = await lstat(parent);
+    if (parentInfo.isSymbolicLink() || !parentInfo.isDirectory()) {
+      throw new Error(
+        `Unsafe movie-folder path: ${segments.slice(0, index + 1).join('/')}`,
+      );
+    }
   }
 }
 

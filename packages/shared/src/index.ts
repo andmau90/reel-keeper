@@ -155,6 +155,7 @@ export const ApiLibraryResponseSchema = z.object({
               z.object({
                 episode: z.number().int().nonnegative(),
                 videoPath: z.string().min(1),
+                companions: z.array(z.string().min(1)),
                 inboxItemId: z.string().uuid().nullable(),
                 accepted: z.boolean(),
                 title: z.string().nullable(),
@@ -165,6 +166,22 @@ export const ApiLibraryResponseSchema = z.object({
       }),
     )
     .default([]),
+});
+
+export const ApiLibraryCompanionDeleteRequestSchema = z.object({
+  videoPath: z.string().min(1),
+  filePaths: z.array(z.string().min(1)).min(1),
+  approved: z.literal(true),
+});
+
+export const ApiLibraryMovieDeleteRequestSchema = z.object({
+  videoPath: z.string().min(1),
+  approved: z.literal(true),
+});
+
+export const ApiLibraryCompanionDeleteResponseSchema = z.object({
+  batchId: z.string().uuid(),
+  deletedPaths: z.array(z.string().min(1)),
 });
 
 export type ApiLibrarySeries = z.infer<

@@ -262,6 +262,16 @@ describe('TV series workflow', () => {
         [0, 1],
         [1, 2],
       ]);
+      const listedFirstEpisode = library.series[0]?.seasons
+        .flatMap((season) => season.episodes)
+        .find((episode) => episode.videoPath === firstPath);
+      expect(listedFirstEpisode?.companions).toEqual(
+        expect.arrayContaining([
+          firstPath.replace('.mkv', '.nfo'),
+          firstPath.replace('.mkv', '.it.srt'),
+          firstPath.replace('.mkv', '-thumb.jpg'),
+        ]),
+      );
       const first = items.find(
         (item) => item.episode === 1 && item.season === 1,
       )!;

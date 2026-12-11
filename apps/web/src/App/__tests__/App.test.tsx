@@ -55,7 +55,7 @@ const inboxItem: ApiInboxItem = {
 const libraryFolder: ApiLibraryFolder = {
   folderPath: 'Amber Coast (2004)',
   videoPaths: [inboxItem.sourcePath],
-  companions: [],
+  companions: ['Amber Coast (2004)/Amber.Coast.2004.nfo'],
   inboxItemId: itemId,
 };
 
@@ -84,6 +84,8 @@ const mockApi = (
   initialItem: ApiInboxItem = inboxItem,
   settingsOverride: Partial<ApiSettingsResponse> = {},
 ): ReturnType<typeof vi.fn> => {
+  let companionPaths = [...libraryFolder.companions];
+  let movieDeleted = false;
   const fetchMock = vi.fn(
     async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
@@ -138,9 +140,30 @@ const mockApi = (
       }
       if (url === '/api/library') {
         return jsonResponse({
-          folders: [libraryFolder],
+          folders: movieDeleted
+            ? []
+            : [{ ...libraryFolder, companions: companionPaths }],
           looseFiles: [],
           series,
+        });
+      }
+      if (url === '/api/library/companions/delete' && init?.method === 'POST') {
+        const request = JSON.parse(String(init.body)) as {
+          filePaths: string[];
+        };
+        companionPaths = companionPaths.filter(
+          (path) => !request.filePaths.includes(path),
+        );
+        return jsonResponse({
+          batchId: '4b104e2c-8e42-4bc2-8d62-45b1aa12d0c8',
+          deletedPaths: request.filePaths,
+        });
+      }
+      if (url === '/api/library/movie/delete' && init?.method === 'POST') {
+        movieDeleted = true;
+        return jsonResponse({
+          batchId: '4b104e2c-8e42-4bc2-8d62-45b1aa12d0c8',
+          deletedPaths: ['Amber Coast (2004)'],
         });
       }
       if (url === '/api/history') {
@@ -536,6 +559,9 @@ describe('App', () => {
                   episode: 2,
                   title: 'Second episode',
                   videoPath: episode.videoPath!,
+                  companions: [
+                    'Quiet Signal (2020)/Season 01/Quiet Signal (2020) - S01E02.nfo',
+                  ],
                   inboxItemId: itemId,
                   accepted: true,
                 },
@@ -566,6 +592,11 @@ describe('App', () => {
     );
     expect(await screen.findByText('DETTAGLIO EPISODIO')).toBeInTheDocument();
     expect(screen.getByText('Serie TV · S01E02')).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        'Quiet Signal (2020)/Season 01/Quiet Signal (2020) - S01E02.nfo',
+      ),
+    ).toBeInTheDocument();
   });
 
   it('opens a library detail and replaces candidates after rematch', async () => {
@@ -607,6 +638,62 @@ describe('App', () => {
       );
     });
     expect(screen.getByText('Revisione')).toBeInTheDocument();
+  });
+
+  it('shows associated files and lets the user remove one with confirmation', async () => {
+    const fetchMock = mockApi();
+    render(<App />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Libreria' }));
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Apri Amber Coast (2004)' }),
+    );
+    expect(
+      await screen.findByText('Amber Coast (2004)/Amber.Coast.2004.nfo'),
+    ).toBeInTheDocument();
+
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole('button', {
+          name: 'Elimina file Amber Coast (2004)/Amber.Coast.2004.nfo',
+        }),
+      );
+    });
+    await act(async () => {
+      fireEvent.click(await screen.findByRole('button', { name: 'Conferma' }));
+    });
+    expect(
+      screen.getAllByText('Amber Coast (2004)/Amber.Coast.2004.mkv'),
+    ).toHaveLength(3);
+    await waitFor(() =>
+      expect(
+        screen.queryByText('Amber Coast (2004)/Amber.Coast.2004.nfo'),
+      ).not.toBeInTheDocument(),
+    );
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/library/companions/delete',
+      expect.objectContaining({ method: 'POST' }),
+    );
+  });
+
+  it('removes the movie folder from the detail header', async () => {
+    const fetchMock = mockApi();
+    render(<App />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Libreria' }));
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Apri Amber Coast (2004)' }),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Elimina' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Conferma' }));
+
+    expect(
+      await screen.findByText('Nessun film in libreria'),
+    ).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/library/movie/delete',
+      expect.objectContaining({ method: 'POST' }),
+    );
   });
 
   it('edits metadata with explicit approval and locks changed fields', async () => {

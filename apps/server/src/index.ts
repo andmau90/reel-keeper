@@ -17,6 +17,9 @@ import {
   ApiHistoryUndoResponseSchema,
   ApiInboxItemSchema,
   ApiInboxListResponseSchema,
+  ApiLibraryCompanionDeleteRequestSchema,
+  ApiLibraryCompanionDeleteResponseSchema,
+  ApiLibraryMovieDeleteRequestSchema,
   ApiLibraryResponseSchema,
   ApiMovieMetadataEditRequestSchema,
   ApiMovieMetadataEditResponseSchema,
@@ -39,7 +42,10 @@ import type {
   InboxItem,
   LibraryWatcher,
 } from './filesystem/library-watcher.js';
-import { scanLibrary } from './filesystem/library-scanner.js';
+import {
+  linkedCompanionsForVideo,
+  scanLibrary,
+} from './filesystem/library-scanner.js';
 import { listLibrarySeries } from './filesystem/tv-library.js';
 import { resolveSafeLibraryPath } from './filesystem/library-paths.js';
 import type { MovieSearchProvider } from './recognizer.js';
@@ -445,6 +451,191 @@ export function createServer(options: ServerOptions = {}) {
     );
     return ApiLibraryResponseSchema.parse({ folders, looseFiles, series });
   });
+
+  server.post<{ Body: unknown }>(
+    '/api/library/companions/delete',
+    async (request, reply) => {
+      const { libraryRoot, operationExecutor } = options;
+      if (!libraryRoot || !operationExecutor) {
+        return reply.code(503).send(
+          ApiErrorResponseSchema.parse({
+            error: 'Reversible library file removal is not configured.',
+          }),
+        );
+      }
+      const parsed = ApiLibraryCompanionDeleteRequestSchema.safeParse(
+        request.body,
+      );
+      if (!parsed.success) {
+        return reply.code(400).send(
+          ApiErrorResponseSchema.parse({
+            error:
+              'A video, associated files, and explicit approval are required.',
+          }),
+        );
+      }
+
+      const removeCompanions = async () => {
+        const scan = await scanLibrary(libraryRoot);
+        const entry = scan.entries.find((candidate) =>
+          candidate.kind === 'loose_file'
+            ? candidate.sourcePath === parsed.data.videoPath
+            : candidate.videoPaths.includes(parsed.data.videoPath),
+        );
+        if (!entry) {
+          return reply.code(404).send(
+            ApiErrorResponseSchema.parse({
+              error: 'The video is no longer present in the library.',
+            }),
+          );
+        }
+        const available = new Set([
+          parsed.data.videoPath,
+          ...linkedCompanionsForVideo(entry.companions, parsed.data.videoPath),
+          ...entry.companions.filter((path) =>
+            /(?:^|\/)(?:poster|fanart)\.(?:jpe?g|png|webp)$/i.test(path),
+          ),
+        ]);
+        const requested = parsed.data.filePaths;
+        if (
+          new Set(requested).size !== requested.length ||
+          requested.some((path) => !available.has(path))
+        ) {
+          return reply.code(409).send(
+            ApiErrorResponseSchema.parse({
+              error:
+                'One or more associated files changed. Refresh the library and try again.',
+            }),
+          );
+        }
+
+        const trashRoot = '.reelkeeper-trash';
+        const trashId = randomUUID();
+        const operations: MovieMovePlan['operations'] = [];
+        if (!scan.existingPaths.includes(trashRoot)) {
+          operations.push({ type: 'mkdir', to: trashRoot });
+        }
+        for (const [index, path] of requested.entries()) {
+          operations.push({
+            type: 'move',
+            from: path,
+            to: `${trashRoot}/${trashId}-${index}`,
+          });
+        }
+        const result = await operationExecutor.executePlan(
+          {
+            status: 'ready',
+            reviewReason: null,
+            requiresApproval: true,
+            operations,
+          },
+          parsed.data.approved,
+        );
+        return ApiLibraryCompanionDeleteResponseSchema.parse({
+          batchId: result.batchId,
+          deletedPaths: requested,
+        });
+      };
+
+      return options.inboxEvents
+        ? options.inboxEvents.withLibraryLock(removeCompanions)
+        : removeCompanions();
+    },
+  );
+
+  server.post<{ Body: unknown }>(
+    '/api/library/movie/delete',
+    async (request, reply) => {
+      const { libraryRoot, operationExecutor } = options;
+      if (!libraryRoot || !operationExecutor) {
+        return reply.code(503).send(
+          ApiErrorResponseSchema.parse({
+            error: 'Reversible library file removal is not configured.',
+          }),
+        );
+      }
+      const parsed = ApiLibraryMovieDeleteRequestSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send(
+          ApiErrorResponseSchema.parse({
+            error: 'A movie video and explicit approval are required.',
+          }),
+        );
+      }
+
+      const removeMovie = async () => {
+        if (parseEpisodeFilename(parsed.data.videoPath)) {
+          return reply.code(400).send(
+            ApiErrorResponseSchema.parse({
+              error: 'Use the episode file actions to remove a TV episode.',
+            }),
+          );
+        }
+        const scan = await scanLibrary(libraryRoot);
+        const entry = scan.entries.find((candidate) =>
+          candidate.kind === 'loose_file'
+            ? candidate.sourcePath === parsed.data.videoPath
+            : candidate.videoPaths.includes(parsed.data.videoPath),
+        );
+        if (
+          !entry ||
+          (entry.kind === 'existing_folder' &&
+            !entry.videoPaths.some((path) => !parseEpisodeFilename(path)))
+        ) {
+          return reply.code(404).send(
+            ApiErrorResponseSchema.parse({
+              error: 'The movie is no longer present in the library.',
+            }),
+          );
+        }
+
+        const trashRoot = '.reelkeeper-trash';
+        const trashId = randomUUID();
+        const operations: MovieMovePlan['operations'] = [];
+        if (!scan.existingPaths.includes(trashRoot)) {
+          operations.push({ type: 'mkdir', to: trashRoot });
+        }
+        if (entry.kind === 'existing_folder') {
+          operations.push({
+            type: 'move',
+            from: entry.folderPath,
+            to: `${trashRoot}/${trashId}`,
+          });
+        } else {
+          for (const [index, path] of [
+            entry.sourcePath,
+            ...entry.companions,
+          ].entries()) {
+            operations.push({
+              type: 'move',
+              from: path,
+              to: `${trashRoot}/${trashId}-${index}`,
+            });
+          }
+        }
+        const result = await operationExecutor.executePlan(
+          {
+            status: 'ready',
+            reviewReason: null,
+            requiresApproval: true,
+            operations,
+          },
+          parsed.data.approved,
+        );
+        return ApiLibraryCompanionDeleteResponseSchema.parse({
+          batchId: result.batchId,
+          deletedPaths:
+            entry.kind === 'existing_folder'
+              ? [entry.folderPath]
+              : [entry.sourcePath, ...entry.companions],
+        });
+      };
+
+      return options.inboxEvents
+        ? options.inboxEvents.withLibraryLock(removeMovie)
+        : removeMovie();
+    },
+  );
 
   server.get<{ Querystring: { folderPath?: string; name?: string } }>(
     '/api/library/artwork',

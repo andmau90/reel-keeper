@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ApiInboxItemSchema,
   ApiInboxListResponseSchema,
+  ApiLibraryCompanionDeleteResponseSchema,
   ApiLibraryResponseSchema,
   ApiMovieMetadataRefreshResponseSchema,
   type ApiSettingsResponse,
@@ -47,6 +48,7 @@ export const App = () => {
   const [isLoading, setIsLoading] = useState(true);
   const [isRestarting, setIsRestarting] = useState(false);
   const [isRematching, setIsRematching] = useState(false);
+  const [isDeletingCompanions, setIsDeletingCompanions] = useState(false);
   const [acceptingCandidateId, setAcceptingCandidateId] = useState<
     number | null
   >(null);
@@ -68,6 +70,25 @@ export const App = () => {
         : undefined,
     [items, route],
   );
+  const associatedFiles = useMemo(() => {
+    const videoPath = selectedItem?.videoPath;
+    if (!videoPath) return [];
+    const movie = [...folders, ...looseFiles].find((entry) =>
+      'videoPaths' in entry
+        ? entry.videoPaths.includes(videoPath)
+        : entry.videoPath === videoPath,
+    );
+    if (movie) return [videoPath, ...movie.companions];
+    for (const show of series) {
+      for (const season of show.seasons) {
+        const episode = season.episodes.find(
+          (entry) => entry.videoPath === videoPath,
+        );
+        if (episode) return [videoPath, ...episode.companions];
+      }
+    }
+    return [];
+  }, [folders, looseFiles, selectedItem, series]);
 
   useEffect(() => {
     const handlePopState = () => setRoute(readRoute());
@@ -119,6 +140,86 @@ export const App = () => {
       setError(null);
     } catch (requestError) {
       setError(errorMessage(requestError));
+    }
+  };
+
+  const deleteCompanions = async (paths: string[]) => {
+    if (
+      !selectedItem?.videoPath ||
+      isDeletingCompanions ||
+      paths.length === 0 ||
+      !(await confirmation.confirm(
+        `Spostare ${paths.length} ${paths.length === 1 ? 'file selezionato' : 'file selezionati'} nel cestino recuperabile? Potrai ripristinarli dalla Cronologia.`,
+      ))
+    )
+      return;
+    setIsDeletingCompanions(true);
+    setError(null);
+    try {
+      await requestJson(
+        '/api/library/companions/delete',
+        ApiLibraryCompanionDeleteResponseSchema,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            videoPath: selectedItem.videoPath,
+            filePaths: paths,
+            approved: true,
+          }),
+        },
+      );
+      const library = await requestJson(
+        '/api/library',
+        ApiLibraryResponseSchema,
+      );
+      setFolders(library.folders);
+      setLooseFiles(library.looseFiles);
+      setSeries(library.series);
+    } catch (requestError) {
+      setError(errorMessage(requestError));
+    } finally {
+      setIsDeletingCompanions(false);
+    }
+  };
+
+  const deleteMovie = async () => {
+    if (
+      !selectedItem?.videoPath ||
+      selectedItem.mediaType !== 'movie' ||
+      isDeletingCompanions ||
+      !(await confirmation.confirm(
+        'Eliminare il film e tutto il contenuto della sua cartella? I file saranno spostati nel cestino recuperabile e potrai ripristinarli dalla Cronologia.',
+      ))
+    )
+      return;
+    setIsDeletingCompanions(true);
+    setError(null);
+    try {
+      await requestJson(
+        '/api/library/movie/delete',
+        ApiLibraryCompanionDeleteResponseSchema,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            videoPath: selectedItem.videoPath,
+            approved: true,
+          }),
+        },
+      );
+      const library = await requestJson(
+        '/api/library',
+        ApiLibraryResponseSchema,
+      );
+      setFolders(library.folders);
+      setLooseFiles(library.looseFiles);
+      setSeries(library.series);
+      navigate('/library/film');
+    } catch (requestError) {
+      setError(errorMessage(requestError));
+    } finally {
+      setIsDeletingCompanions(false);
     }
   };
 
@@ -287,6 +388,8 @@ export const App = () => {
               item={selectedItem}
               isLoading={isLoading}
               isRematching={isRematching}
+              associatedFiles={associatedFiles}
+              isDeletingFiles={isDeletingCompanions}
               acceptingCandidateId={acceptingCandidateId}
               onBack={() =>
                 navigate(
@@ -298,6 +401,9 @@ export const App = () => {
                 )
               }
               onRematch={() => selectedItem && void rematch(selectedItem)}
+              onDeleteFiles={(paths) => void deleteCompanions(paths)}
+              onDeleteMovie={() => void deleteMovie()}
+              isDeletingMovie={isDeletingCompanions}
               onAccept={(tmdbId) =>
                 selectedItem && void acceptCandidate(selectedItem, tmdbId)
               }

@@ -1,10 +1,18 @@
-import { lstat, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import {
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ApiInboxItem } from '@reelkeeper/shared';
 import { openDatabase } from './db/connection.js';
 import type { InboxItem } from './filesystem/library-watcher.js';
 import type { CurrentMovieMetadata } from './filesystem/metadata-writer.js';
+import { OperationExecutor } from './filesystem/operation-executor.js';
 import { InboxEventBus } from './inbox-events.js';
 import { createServer } from './index.js';
 
@@ -128,6 +136,135 @@ describe('inbox API and SSE', () => {
         status: 'candidates_found',
         candidates: [{ candidate: { id: 2 }, score: 100 }],
       });
+    } finally {
+      await server.close();
+      database.close();
+      await rm(temporaryDirectory, { recursive: true, force: true });
+    }
+  });
+
+  it('removes associated files through reversible history without deleting the video', async () => {
+    const temporaryDirectory = await mkdtemp(
+      join(tmpdir(), 'reelkeeper-library-delete-'),
+    );
+    const dataDirectory = join(temporaryDirectory, 'data');
+    const libraryRoot = join(temporaryDirectory, 'movies');
+    const folderPath = 'Amber Coast (2004)';
+    const videoPath = `${folderPath}/Amber.Coast.2004.mkv`;
+    const companionPath = `${folderPath}/Amber.Coast.2004.nfo`;
+    const videoAbsolutePath = join(
+      libraryRoot,
+      folderPath,
+      'Amber.Coast.2004.mkv',
+    );
+    const companionAbsolutePath = join(
+      libraryRoot,
+      folderPath,
+      'Amber.Coast.2004.nfo',
+    );
+    await mkdir(join(libraryRoot, folderPath), { recursive: true });
+    await writeFile(videoAbsolutePath, 'video bytes');
+    await writeFile(companionAbsolutePath, 'nfo bytes');
+    const database = openDatabase(dataDirectory);
+    const operationExecutor = new OperationExecutor(
+      database,
+      libraryRoot,
+      dataDirectory,
+    );
+    const server = createServer({ database, libraryRoot, operationExecutor });
+
+    try {
+      const invalid = await server.inject({
+        method: 'POST',
+        url: '/api/library/companions/delete',
+        payload: {
+          videoPath,
+          filePaths: [`${folderPath}/Another.Video.nfo`],
+          approved: true,
+        },
+      });
+      expect(invalid.statusCode).toBe(409);
+
+      const deleted = await server.inject({
+        method: 'POST',
+        url: '/api/library/companions/delete',
+        payload: {
+          videoPath,
+          filePaths: [companionPath],
+          approved: true,
+        },
+      });
+      expect(deleted.statusCode).toBe(200);
+      const { batchId } = deleted.json() as { batchId: string };
+      await expect(lstat(companionAbsolutePath)).rejects.toMatchObject({
+        code: 'ENOENT',
+      });
+      await expect(readFile(videoAbsolutePath, 'utf8')).resolves.toBe(
+        'video bytes',
+      );
+
+      const undo = await server.inject({
+        method: 'POST',
+        url: `/api/history/${batchId}/undo`,
+        payload: { approved: true },
+      });
+      expect(undo.statusCode).toBe(200);
+      await expect(readFile(companionAbsolutePath, 'utf8')).resolves.toBe(
+        'nfo bytes',
+      );
+    } finally {
+      await server.close();
+      database.close();
+      await rm(temporaryDirectory, { recursive: true, force: true });
+    }
+  });
+
+  it('removes a whole movie folder into reversible trash and hides it from scans', async () => {
+    const temporaryDirectory = await mkdtemp(
+      join(tmpdir(), 'reelkeeper-movie-delete-'),
+    );
+    const dataDirectory = join(temporaryDirectory, 'data');
+    const libraryRoot = join(temporaryDirectory, 'movies');
+    const folderPath = 'Amber Coast (2004)';
+    const videoPath = `${folderPath}/Amber.Coast.2004.mkv`;
+    const folderAbsolutePath = join(libraryRoot, folderPath);
+    await mkdir(folderAbsolutePath, { recursive: true });
+    await writeFile(join(folderAbsolutePath, 'Amber.Coast.2004.mkv'), 'video');
+    await writeFile(join(folderAbsolutePath, 'poster.jpg'), 'poster');
+    const database = openDatabase(dataDirectory);
+    const operationExecutor = new OperationExecutor(
+      database,
+      libraryRoot,
+      dataDirectory,
+    );
+    const server = createServer({ database, libraryRoot, operationExecutor });
+
+    try {
+      const deleted = await server.inject({
+        method: 'POST',
+        url: '/api/library/movie/delete',
+        payload: { videoPath, approved: true },
+      });
+      expect(deleted.statusCode).toBe(200);
+      const { batchId } = deleted.json() as { batchId: string };
+      await expect(lstat(folderAbsolutePath)).rejects.toMatchObject({
+        code: 'ENOENT',
+      });
+      const library = await server.inject({
+        method: 'GET',
+        url: '/api/library',
+      });
+      expect(library.json()).toMatchObject({ folders: [], looseFiles: [] });
+
+      const undo = await server.inject({
+        method: 'POST',
+        url: `/api/history/${batchId}/undo`,
+        payload: { approved: true },
+      });
+      expect(undo.statusCode).toBe(200);
+      await expect(
+        readFile(join(folderAbsolutePath, 'poster.jpg'), 'utf8'),
+      ).resolves.toBe('poster');
     } finally {
       await server.close();
       database.close();

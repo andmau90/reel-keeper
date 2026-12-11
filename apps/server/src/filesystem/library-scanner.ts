@@ -83,6 +83,10 @@ export async function scanLibrary(
   for (const rootEntry of rootEntries) {
     existingPaths.push(rootEntry.name);
 
+    if (rootEntry.name === '.reelkeeper-trash') {
+      continue;
+    }
+
     if (rootEntry.isFile()) {
       if (isVideoFile(rootEntry.name)) {
         entries.push({
@@ -171,6 +175,19 @@ function findLinkedCompanions(
   return filenames.filter(
     (filename) =>
       filename !== videoFilename && isLinkedCompanion(filename, videoFilename),
+  );
+}
+
+/**
+ * Selects filename-linked companions for one video from a scanned entry.
+ */
+export function linkedCompanionsForVideo(
+  companions: string[],
+  videoPath: string,
+): string[] {
+  const videoFilename = videoPath.slice(videoPath.lastIndexOf('/') + 1);
+  return companions.filter((path) =>
+    isLinkedCompanion(path.slice(path.lastIndexOf('/') + 1), videoFilename),
   );
 }
 

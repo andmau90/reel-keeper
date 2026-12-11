@@ -1,5 +1,4 @@
 import type { ApiLibraryFolder, ApiLibraryLooseFile } from '@reelkeeper/shared';
-import { Button } from '../../../design-system/Button/Button';
 import { Surface } from '../../../design-system/Surface/Surface';
 import './MovieCard.css';
 
@@ -13,12 +12,27 @@ export const MovieCard = ({ movie, onOpen }: MovieCardProps) => {
   const path = isFolder ? movie.folderPath : movie.videoPath;
   const videoPath = isFolder ? movie.videoPaths[0] : movie.videoPath;
   const itemId = movie.inboxItemId;
+  const canOpen = itemId !== null;
 
   return (
     <Surface
       as="article"
       padding="none"
-      className={isFolder ? 'library-card' : 'library-card loose-file-card'}
+      className={`${isFolder ? 'library-card' : 'library-card loose-file-card'}${canOpen ? ' library-card--clickable' : ''}`}
+      role={canOpen ? 'button' : undefined}
+      tabIndex={canOpen ? 0 : undefined}
+      aria-label={canOpen ? `Apri ${path}` : undefined}
+      onClick={canOpen ? () => onOpen(itemId) : undefined}
+      onKeyDown={
+        canOpen
+          ? (event) => {
+              if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault();
+                onOpen(itemId);
+              }
+            }
+          : undefined
+      }
     >
       <div className="poster-placeholder">
         {movie.posterUrl ? (
@@ -40,17 +54,12 @@ export const MovieCard = ({ movie, onOpen }: MovieCardProps) => {
         <p className="card-file">{videoPath}</p>
         {movie.plot && <p className="card-plot">{movie.plot}</p>}
         <div className="card-footer">
-          <span>{movie.companions.length} file associati</span>
-          {itemId !== null ? (
-            <Button
-              size="icon"
-              aria-label={`Apri ${path}`}
-              onClick={() => onOpen(itemId)}
-              type="button"
-            >
-              ›
-            </Button>
-          ) : (
+          <span>
+            {movie.companions.length > 0
+              ? 'Associato'
+              : 'Nessun file associato'}
+          </span>
+          {!canOpen && (
             <span className="pending-label">
               {isFolder ? 'In scansione' : 'Non in inbox'}
             </span>

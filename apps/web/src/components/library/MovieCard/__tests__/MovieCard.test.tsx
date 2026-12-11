@@ -32,7 +32,7 @@ describe('MovieCard', () => {
       screen.getByRole('heading', { name: 'Amber Coast' }),
     ).toBeInTheDocument();
     expect(screen.getByText('1 VIDEO')).toBeInTheDocument();
-    expect(screen.getByText('1 file associati')).toBeInTheDocument();
+    expect(screen.getByText('Associato')).toBeInTheDocument();
     expect(screen.getByAltText('')).toHaveAttribute('src', folder.posterUrl);
     expect(screen.getByText('A story.')).toBeInTheDocument();
     fireEvent.click(

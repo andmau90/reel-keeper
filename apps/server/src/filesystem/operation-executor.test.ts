@@ -4,6 +4,7 @@ import {
   readFile,
   readdir,
   rm,
+  symlink,
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -102,6 +103,43 @@ describe('OperationExecutor', () => {
         )
         .get();
       expect(batches?.count).toBe(0);
+    } finally {
+      fixture.database.close();
+      await rm(fixture.temporaryDirectory, { recursive: true, force: true });
+    }
+  });
+
+  it('refuses to move a companion through a symlinked season folder', async () => {
+    const fixture = await createFixture();
+    const showFolder = join(fixture.libraryRoot, 'Quiet Signal');
+    const outsideFolder = join(fixture.temporaryDirectory, 'outside');
+    try {
+      await mkdir(showFolder);
+      await mkdir(outsideFolder);
+      await mkdir(join(fixture.libraryRoot, '.reelkeeper-trash'));
+      await writeFile(join(outsideFolder, 'episode.nfo'), 'nfo bytes');
+      await symlink(outsideFolder, join(showFolder, 'Season 01'), 'junction');
+
+      await expect(
+        fixture.executor.executePlan(
+          {
+            status: 'ready',
+            reviewReason: null,
+            requiresApproval: true,
+            operations: [
+              {
+                type: 'move',
+                from: 'Quiet Signal/Season 01/episode.nfo',
+                to: '.reelkeeper-trash/deleted-nfo',
+              },
+            ],
+          },
+          true,
+        ),
+      ).rejects.toThrow('Unsafe movie-folder path');
+      await expect(
+        readFile(join(outsideFolder, 'episode.nfo'), 'utf8'),
+      ).resolves.toBe('nfo bytes');
     } finally {
       fixture.database.close();
       await rm(fixture.temporaryDirectory, { recursive: true, force: true });

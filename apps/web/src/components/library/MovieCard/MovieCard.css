@@ -4,6 +4,13 @@
     box-shadow var(--motion-fast),
     transform var(--motion-fast);
 }
+.library-card--clickable {
+  cursor: pointer;
+}
+.library-card--clickable:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 3px;
+}
 .library-card:hover {
   transform: translateY(-2px);
   box-shadow: var(--shadow-raised);

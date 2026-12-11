@@ -1,6 +1,5 @@
 import type { ApiLibrarySeries } from '@reelkeeper/shared';
 import { formatEpisode } from '../../../utils/formatters';
-import { Button } from '../../../design-system/Button/Button';
 import { Badge } from '../../../design-system/Badge/Badge';
 import './SeriesSeason.css';
 
@@ -19,7 +18,28 @@ export const SeriesSeason = ({ season, onOpen }: SeriesSeasonProps) => (
     {season.episodes.map((episode) => {
       const itemId = episode.inboxItemId;
       return (
-        <div className="series-episode" key={episode.videoPath}>
+        <div
+          className={`series-episode${itemId !== null ? ' series-episode--clickable' : ''}`}
+          key={episode.videoPath}
+          role={itemId !== null ? 'button' : undefined}
+          tabIndex={itemId !== null ? 0 : undefined}
+          aria-label={
+            itemId !== null
+              ? `Apri episodio ${formatEpisode(season.season, episode.episode)}`
+              : undefined
+          }
+          onClick={itemId !== null ? () => onOpen(itemId) : undefined}
+          onKeyDown={
+            itemId !== null
+              ? (event) => {
+                  if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault();
+                    onOpen(itemId);
+                  }
+                }
+              : undefined
+          }
+        >
           <div>
             <strong>
               {formatEpisode(season.season, episode.episode)}
@@ -27,14 +47,12 @@ export const SeriesSeason = ({ season, onOpen }: SeriesSeasonProps) => (
             </strong>
             <p className="card-file">{episode.videoPath}</p>
           </div>
-          <Badge tone={episode.accepted ? 'success' : 'warning'}>
-            {episode.accepted ? 'Abbinato' : 'Da verificare'}
-          </Badge>
-          {itemId !== null && (
-            <Button type="button" onClick={() => onOpen(itemId)}>
-              Apri episodio {formatEpisode(season.season, episode.episode)}
-            </Button>
-          )}
+          <div className="series-episode-actions">
+            {episode.companions.length > 0 && <Badge>Associato</Badge>}
+            <Badge tone={episode.accepted ? 'success' : 'warning'}>
+              {episode.accepted ? 'Abbinato' : 'Da verificare'}
+            </Badge>
+          </div>
         </div>
       );
     })}
