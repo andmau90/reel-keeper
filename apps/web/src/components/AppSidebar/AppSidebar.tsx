@@ -1,0 +1,78 @@
+import { Button } from '../../design-system/Button/Button';
+import { Badge } from '../../design-system/Badge/Badge';
+import './AppSidebar.css';
+
+interface AppSidebarProps {
+  activeSection: 'inbox' | 'library' | 'history';
+  inboxCount: number;
+  isConnected: boolean;
+  onNavigate: (path: string) => void;
+}
+
+export const AppSidebar = ({
+  activeSection,
+  inboxCount,
+  isConnected,
+  onNavigate,
+}: AppSidebarProps) => (
+  <aside className="sidebar">
+    <a
+      className="brand"
+      href="/inbox"
+      onClick={(event) => {
+        event.preventDefault();
+        onNavigate('/inbox');
+      }}
+    >
+      <span className="brand-mark">R</span>
+      <span className="brand-name">REELKEEPER</span>
+    </a>
+    <div className="nav-label">RACCOLTA</div>
+    <nav className="primary-nav" aria-label="Navigazione principale">
+      <Button
+        variant="ghost"
+        aria-current={activeSection === 'inbox' ? 'page' : undefined}
+        className={activeSection === 'inbox' ? 'nav-item active' : 'nav-item'}
+        onClick={() => onNavigate('/inbox')}
+        type="button"
+      >
+        <span className="nav-icon" aria-hidden="true">
+          ▤
+        </span>
+        <span>Inbox</span>
+        <Badge className="nav-count">{inboxCount}</Badge>
+      </Button>
+      <Button
+        variant="ghost"
+        aria-current={activeSection === 'library' ? 'page' : undefined}
+        className={activeSection === 'library' ? 'nav-item active' : 'nav-item'}
+        onClick={() => onNavigate('/library')}
+        type="button"
+      >
+        <span className="nav-icon" aria-hidden="true">
+          ▦
+        </span>
+        <span>Libreria</span>
+      </Button>
+      <Button
+        variant="ghost"
+        aria-current={activeSection === 'history' ? 'page' : undefined}
+        className={activeSection === 'history' ? 'nav-item active' : 'nav-item'}
+        onClick={() => onNavigate('/history')}
+        type="button"
+      >
+        <span className="nav-icon" aria-hidden="true">
+          ◷
+        </span>
+        <span>Cronologia</span>
+      </Button>
+    </nav>
+    <div className="sidebar-bottom">
+      <div className="connection-indicator">
+        <span className={isConnected ? 'status-dot online' : 'status-dot'} />
+        <span>{isConnected ? 'Server connesso' : 'Server in attesa'}</span>
+      </div>
+      <span className="sidebar-version">REELKEEPER · LOCALE</span>
+    </div>
+  </aside>
+);

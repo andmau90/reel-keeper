@@ -1,0 +1,95 @@
+.app-shell {
+  display: grid;
+  min-height: 100vh;
+  grid-template-columns: 232px minmax(0, 1fr);
+}
+.main-panel {
+  min-width: 0;
+}
+.page-content {
+  width: min(1440px, 100%);
+  margin: 0 auto;
+  padding: var(--space-10) clamp(20px, 4vw, 56px) var(--space-12);
+}
+.page-eyebrow,
+.card-kicker {
+  color: var(--color-text-subtle);
+  font-size: var(--font-xs);
+  font-weight: 650;
+  letter-spacing: 0.1em;
+}
+.muted-copy {
+  color: var(--color-text-muted);
+  font-size: var(--font-sm);
+  line-height: 1.65;
+}
+.error-banner {
+  margin-bottom: var(--space-6);
+}
+.full-width {
+  grid-column: 1 / -1;
+}
+.card-file {
+  overflow: hidden;
+  margin: 0;
+  color: var(--color-text-subtle);
+  font-size: var(--font-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.candidate-poster,
+.candidate-poster-placeholder {
+  width: 56px;
+  height: 80px;
+  flex: 0 0 auto;
+  border-radius: var(--radius-sm);
+  object-fit: cover;
+}
+.candidate-poster-placeholder {
+  display: grid;
+  place-items: center;
+  background: var(--color-surface-raised);
+  color: var(--color-text-subtle);
+}
+.status-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  flex: 0 0 auto;
+  border-radius: var(--radius-pill);
+  background: currentColor;
+  color: var(--color-text-subtle);
+}
+.status-dot.online {
+  color: var(--color-success);
+}
+.status-dot.busy {
+  color: var(--color-warning);
+}
+.status-badge .status-dot {
+  color: inherit;
+}
+.section-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  margin-bottom: var(--space-5);
+}
+.section-title h2 {
+  margin: var(--space-2) 0 0;
+}
+@media (max-width: 1050px) {
+  .app-shell {
+    grid-template-columns: 200px minmax(0, 1fr);
+  }
+}
+@media (max-width: 700px) {
+  .app-shell {
+    display: block;
+  }
+  .page-content {
+    padding: var(--space-6) var(--space-4) var(--space-10);
+  }
+}

@@ -1,0 +1,15 @@
+.series-card {
+  margin-block: var(--space-4);
+}
+.series-heading {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  margin-bottom: var(--space-4);
+}
+.series-heading h3 {
+  margin: var(--space-2) 0;
+}
+.series-heading .muted-copy {
+  margin: 0;
+}

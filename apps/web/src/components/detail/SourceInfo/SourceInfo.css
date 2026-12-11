@@ -1,0 +1,21 @@
+.file-info h2 {
+  margin: var(--space-2) 0 var(--space-5);
+}
+.info-row {
+  display: grid;
+  gap: var(--space-2);
+  padding-block: var(--space-4);
+  border-top: 1px solid var(--color-border);
+}
+.info-row > span {
+  color: var(--color-text-subtle);
+  font-size: var(--font-xs);
+}
+.info-row strong {
+  overflow-wrap: anywhere;
+  font-size: var(--font-sm);
+  font-weight: 500;
+}
+.safety-note {
+  margin-top: var(--space-4);
+}

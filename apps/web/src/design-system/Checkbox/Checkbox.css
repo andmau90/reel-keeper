@@ -1,0 +1,19 @@
+.ds-checkbox {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--color-text-muted);
+  font-size: var(--font-sm);
+  cursor: pointer;
+}
+.ds-checkbox input {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--color-accent);
+}
+.ds-checkbox:has(input:disabled) {
+  opacity: 0.6;
+  cursor: not-allowed;
+}

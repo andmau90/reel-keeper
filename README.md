@@ -8,6 +8,8 @@ videos.
 
 - [Architecture](docs/ARCHITECTURE.md): workspace structure, runtime flows,
   storage model, and filesystem safety boundaries.
+- [Design system](docs/DESIGN-SYSTEM.md): shared UI components, visual tokens,
+  adaptive themes, accessibility, and styling conventions.
 - [HTTP API](docs/API.md): endpoints, payloads, SSE events, and status codes.
 - [Development and operations](docs/DEVELOPMENT.md): local setup, test commands,
   troubleshooting, data layout, backups, and deployment notes.
@@ -37,7 +39,8 @@ pnpm plan:dry-run
 ```
 
 The test command type-checks and builds the workspace before running Vitest.
-Package tests are kept beside their source files.
+Web tests are kept in a `__tests__` child of the source file's folder; other
+package tests are kept beside their source files.
 Start the API with automatic compilation and restart using `pnpm dev:server`.
 This also rebuilds changes in the shared and core packages.
 Start the web development server with

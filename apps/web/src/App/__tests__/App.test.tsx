@@ -3,7 +3,7 @@ import '@testing-library/jest-dom/vitest';
 import {
   act,
   fireEvent,
-  render,
+  render as renderUI,
   screen,
   waitFor,
   within,
@@ -15,7 +15,12 @@ import type {
   ApiLibrarySeries,
   ApiMovieMetadataResponse,
 } from '@reelkeeper/shared';
-import { App } from './App.js';
+import { App } from '../App.js';
+import type { ReactElement } from 'react';
+import { ThemeProvider } from '../../design-system/theme/ThemeProvider/ThemeProvider';
+import { createStorage } from '../../test-utils/createStorage';
+
+const render = (ui: ReactElement) => renderUI(ui, { wrapper: ThemeProvider });
 
 const itemId = '54e6accf-93f0-4775-ac6d-2a840c79aa31';
 const inboxItem: ApiInboxItem = {
@@ -70,12 +75,12 @@ const movieMetadata: ApiMovieMetadataResponse = {
   },
 };
 
-function mockApi(
+const mockApi = (
   rematchResponse: ApiInboxItem = inboxItem,
   historyBatches: ApiHistoryBatch[] = [],
   series: ApiLibrarySeries[] = [],
   initialItem: ApiInboxItem = inboxItem,
-): ReturnType<typeof vi.fn> {
+): ReturnType<typeof vi.fn> => {
   const fetchMock = vi.fn(
     async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
@@ -122,16 +127,20 @@ function mockApi(
   );
   vi.stubGlobal('fetch', fetchMock);
   return fetchMock;
-}
+};
 
-function jsonResponse(body: unknown, status = 200): Response {
+const jsonResponse = (body: unknown, status = 200): Response => {
   return new Response(JSON.stringify(body), {
     status,
     headers: { 'content-type': 'application/json' },
   });
-}
+};
 
 describe('App', () => {
+  beforeEach(() => {
+    vi.stubGlobal('localStorage', createStorage());
+  });
+
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
@@ -141,18 +150,19 @@ describe('App', () => {
   it('shows live analysis, saving and organization in the header and clears disconnected activity', async () => {
     mockApi();
     class MockEventSource extends EventTarget {
+      static instance: MockEventSource | null = null;
       onopen: (() => void) | null = null;
       onerror: (() => void) | null = null;
       close = vi.fn();
+
+      constructor() {
+        super();
+        MockEventSource.instance = this;
+      }
     }
-    const stream = new MockEventSource();
-    vi.stubGlobal(
-      'EventSource',
-      vi.fn(function () {
-        return stream;
-      }),
-    );
+    vi.stubGlobal('EventSource', MockEventSource);
     const { unmount } = render(<App />);
+    const stream = MockEventSource.instance!;
     await screen.findByText('Amber Coast');
     const header = within(screen.getByRole('banner'));
     expect(header.getByText('Connessione in attesa')).toBeInTheDocument();
@@ -203,6 +213,44 @@ describe('App', () => {
     expect(await screen.findByText('Amber Coast')).toBeInTheDocument();
     expect(screen.getByText('Da verificare')).toBeInTheDocument();
   });
+
+  it.each([
+    ['ambiguous_year', "L'anno nel nome del file è ambiguo."],
+    ['missing_year', "L'anno non è presente nel nome del file."],
+    [
+      'multiple_videos',
+      'La cartella contiene più video e richiede una selezione.',
+    ],
+    ['no_candidates', 'TMDB non ha restituito risultati.'],
+    ['unparseable_filename', 'Il nome del file non è stato riconosciuto.'],
+    [
+      'multiple_episodes',
+      'Il file contiene più episodi: separalo in file singoli prima di organizzarlo.',
+    ],
+    [
+      'ambiguous_series',
+      'Più serie hanno lo stesso punteggio. Seleziona quella corretta.',
+    ],
+    [
+      'invalid_episode',
+      'Il numero di episodio non è valido: usa S01E01; per gli speciali usa S00E01.',
+    ],
+    ['unknown_reason', 'Questo elemento richiede una verifica manuale.'],
+  ])(
+    'preserves the review explanation for %s',
+    async (reviewReason, message) => {
+      const item: ApiInboxItem = {
+        ...inboxItem,
+        candidates: [],
+        status: 'needs_review',
+        reviewReason,
+      };
+      mockApi(item, [], [], item);
+      window.history.pushState({}, '', `/inbox/${itemId}`);
+      render(<App />);
+      expect(await screen.findByText(message)).toBeInTheDocument();
+    },
+  );
 
   it('retains the saved TMDB identity in the editor even when search candidates no longer include it', async () => {
     const saved: ApiInboxItem = {

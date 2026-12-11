@@ -1,0 +1,7 @@
+.theme-switcher {
+  min-width: 9rem;
+}
+.theme-switcher > label {
+  font-size: var(--font-xs);
+  color: var(--color-text-muted);
+}

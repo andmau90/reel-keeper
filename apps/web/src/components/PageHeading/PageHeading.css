@@ -1,0 +1,29 @@
+.page-heading {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-6);
+  margin-bottom: var(--space-8);
+}
+.page-heading h1 {
+  margin: var(--space-2) 0 var(--space-3);
+  font-weight: 700;
+}
+.page-heading p {
+  max-width: 68ch;
+  margin: 0;
+  color: var(--color-text-muted);
+  line-height: 1.65;
+}
+.page-heading-action {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+}
+@media (max-width: 700px) {
+  .page-heading {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: var(--space-4);
+  }
+}

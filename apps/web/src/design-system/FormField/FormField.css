@@ -1,0 +1,19 @@
+.ds-field {
+  display: grid;
+  min-width: 0;
+  align-content: start;
+  gap: var(--space-2);
+}
+.ds-field > label {
+  color: var(--color-text);
+  font-size: var(--font-sm);
+  font-weight: 600;
+}
+.ds-field-description {
+  color: var(--color-text-muted);
+  font-size: var(--font-xs);
+}
+.ds-field-error {
+  color: var(--color-danger);
+  font-size: var(--font-xs);
+}

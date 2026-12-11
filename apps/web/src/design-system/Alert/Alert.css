@@ -1,0 +1,33 @@
+.ds-alert {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid currentColor;
+  border-radius: var(--radius-md);
+  font-size: var(--font-sm);
+}
+.ds-alert-content {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ds-alert--danger {
+  background: var(--color-danger-soft);
+  color: var(--color-danger);
+}
+.ds-alert--success {
+  background: var(--color-success-soft);
+  color: var(--color-success);
+}
+.ds-alert--info {
+  background: var(--color-info-soft);
+  color: var(--color-info);
+}
+.ds-alert--warning {
+  background: var(--color-warning-soft);
+  color: var(--color-warning);
+}
+.ds-alert .ds-button {
+  color: inherit;
+}

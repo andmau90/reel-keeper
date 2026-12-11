@@ -1,0 +1,30 @@
+.empty-state {
+  display: grid;
+  min-height: 300px;
+  align-content: center;
+  justify-items: center;
+  gap: var(--space-3);
+  padding: var(--space-8);
+  border: 1px dashed var(--color-border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  text-align: center;
+}
+.empty-mark {
+  display: grid;
+  width: 56px;
+  height: 56px;
+  place-items: center;
+  border-radius: var(--radius-lg);
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+  font-size: var(--font-xl);
+}
+.empty-state h2 {
+  margin: var(--space-3) 0 0;
+}
+.empty-state p {
+  max-width: 45ch;
+  margin: 0;
+  color: var(--color-text-muted);
+}

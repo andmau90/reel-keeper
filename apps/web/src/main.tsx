@@ -1,6 +1,9 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { App } from './App.js';
+import { App } from './App/App.js';
+import { ThemeProvider } from './design-system/theme/ThemeProvider/ThemeProvider';
+import './design-system/tokens.css';
+import './design-system/global.css';
 
 const rootElement = document.getElementById('root');
 
@@ -10,6 +13,8 @@ if (!rootElement) {
 
 createRoot(rootElement).render(
   <StrictMode>
-    <App />
+    <ThemeProvider>
+      <App />
+    </ThemeProvider>
   </StrictMode>,
 );

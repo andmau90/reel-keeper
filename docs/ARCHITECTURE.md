@@ -77,6 +77,53 @@ The core package is kept pure: it receives values and returns plans, without
 filesystem access or network requests. The server package owns I/O, persistence,
 TMDB access, and process lifecycle.
 
+## Web UI composition
+
+`apps/web/src/App/App.tsx` owns workspace data, browser navigation, live inbox
+events, and candidate actions. Route-level pages compose focused components:
+
+`App/useInboxEvents.ts` encapsulates the reusable live inbox subscription,
+schema validation, connection state, activity, and cleanup. Typed callbacks
+deliver snapshots, item updates, and errors to `App`; candidate actions and
+route decisions remain in the component. The hook stays colocated with its
+sole current consumer.
+
+- `components/AppSidebar/AppSidebar.tsx` and
+  `components/ActivityHeader/ActivityHeader.tsx` render app chrome.
+- Shared state, heading, and error components each have their own file.
+- `components/library` renders movie cards, series cards, and expandable seasons.
+- `components/detail` renders candidate cards and source information.
+- `components/history` renders reversible operation batches.
+- `components/metadata` contains the editor, fields, locks, and input control.
+  `MetadataEditor/metadata-form.ts` handles pure form conversion and edit generation.
+
+Each component has its own `<ComponentName>/<ComponentName>.tsx` folder and
+exports one named arrow-function component. Components that accept props declare
+a named props interface in the same file. Private styles, helpers, hooks, and
+types stay in the owning component's folder. Tests for any file in a folder live
+in its direct `__tests__` child.
+
+Shared utilities and hooks belong in `utils` and `hooks` at their consumers'
+nearest common ancestor. Cross-app API and formatting helpers currently live in
+`src/utils`; shared metadata form types live in `components/metadata/types.ts`.
+`App/routes.ts` is private to the app component. `App/App.css` owns application
+layout and shared feature structure; feature-specific styles are colocated with
+their components. Empty test or hook folders are not tracked. The entrypoint
+and test files are not component modules.
+
+`src/design-system` owns semantic visual tokens, global foundations, and shared
+Button, Badge, Surface, Alert, Spinner, and form-control primitives. Features
+compose these controls rather than duplicating their visual behavior.
+`main.tsx` loads the foundations and wraps App in ThemeProvider. Theme state and
+its shared hook live under `design-system/theme`; ThemeSwitcher in the activity
+header selects system, light, or dark appearance. The preference persists in
+localStorage and synchronizes across tabs. See `docs/DESIGN-SYSTEM.md` for APIs,
+field accessibility, style ownership, and theme behavior.
+
+The web-specific coding rules are recorded in
+`.github/instructions/web.instructions.md`; repository-wide guidance is in
+`.github/copilot-instructions.md`.
+
 ## Runtime composition
 
 `apps/server/src/server.ts` builds the server dependency graph:

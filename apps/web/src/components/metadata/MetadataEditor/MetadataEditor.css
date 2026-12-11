@@ -1,0 +1,14 @@
+.editor-card {
+  margin-top: var(--space-6);
+}
+.editor-card form {
+  display: grid;
+  gap: var(--space-5);
+}
+.editor-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-3);
+  padding-top: var(--space-2);
+}

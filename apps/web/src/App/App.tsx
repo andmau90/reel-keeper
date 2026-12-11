@@ -1,0 +1,252 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  ApiInboxItemSchema,
+  ApiInboxListResponseSchema,
+  ApiLibraryResponseSchema,
+  ApiMovieMetadataRefreshResponseSchema,
+  type ApiInboxItem,
+  type ApiLibraryFolder,
+  type ApiLibraryLooseFile,
+  type ApiLibrarySeries,
+} from '@reelkeeper/shared';
+import './App.css';
+import { errorMessage, requestJson } from '../utils/api';
+import { readRoute, type Route } from './routes';
+import { useInboxEvents } from './useInboxEvents';
+import { ActivityHeader } from '../components/ActivityHeader/ActivityHeader';
+import { AppSidebar } from '../components/AppSidebar/AppSidebar';
+import { ErrorBanner } from '../components/ErrorBanner/ErrorBanner';
+import { DetailPage } from '../pages/DetailPage/DetailPage';
+import { HistoryPage } from '../pages/HistoryPage/HistoryPage';
+import { InboxPage } from '../pages/InboxPage/InboxPage';
+import { LibraryPage } from '../pages/LibraryPage/LibraryPage';
+
+const upsertItem = (
+  items: ApiInboxItem[],
+  item: ApiInboxItem,
+): ApiInboxItem[] => {
+  const index = items.findIndex((current) => current.id === item.id);
+  if (index < 0) return [item, ...items];
+  return items.map((current) => (current.id === item.id ? item : current));
+};
+
+export const App = () => {
+  const [route, setRoute] = useState<Route>(readRoute);
+  const [items, setItems] = useState<ApiInboxItem[]>([]);
+  const [folders, setFolders] = useState<ApiLibraryFolder[]>([]);
+  const [looseFiles, setLooseFiles] = useState<ApiLibraryLooseFile[]>([]);
+  const [series, setSeries] = useState<ApiLibrarySeries[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [isRematching, setIsRematching] = useState(false);
+  const [acceptingCandidateId, setAcceptingCandidateId] = useState<
+    number | null
+  >(null);
+  const [error, setError] = useState<string | null>(null);
+  const handleInboxItem = useCallback((item: ApiInboxItem) => {
+    setItems((current) => upsertItem(current, item));
+  }, []);
+  const { activity, isConnected } = useInboxEvents({
+    onSnapshot: setItems,
+    onItem: handleInboxItem,
+    onError: setError,
+  });
+
+  const selectedItem = useMemo(
+    () =>
+      route.page === 'detail'
+        ? items.find((item) => item.id === route.id)
+        : undefined,
+    [items, route],
+  );
+
+  useEffect(() => {
+    const handlePopState = () => setRoute(readRoute());
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    Promise.all([
+      requestJson('/api/inbox', ApiInboxListResponseSchema),
+      requestJson('/api/library', ApiLibraryResponseSchema),
+    ])
+      .then(([inbox, library]) => {
+        if (!active) return;
+        setItems(inbox.items);
+        setFolders(library.folders);
+        setLooseFiles(library.looseFiles);
+        setSeries(library.series);
+        setError(null);
+      })
+      .catch((requestError: unknown) => {
+        if (active) setError(errorMessage(requestError));
+      })
+      .finally(() => {
+        if (active) setIsLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const navigate = (path: string) => {
+    window.history.pushState({}, '', path);
+    setRoute(readRoute());
+    setError(null);
+  };
+
+  const refreshLibrary = async () => {
+    try {
+      const library = await requestJson(
+        '/api/library',
+        ApiLibraryResponseSchema,
+      );
+      setFolders(library.folders);
+      setLooseFiles(library.looseFiles);
+      setSeries(library.series);
+      setError(null);
+    } catch (requestError) {
+      setError(errorMessage(requestError));
+    }
+  };
+
+  useEffect(() => {
+    if (route.page !== 'library') return;
+    let active = true;
+    const timer = window.setTimeout(() => {
+      requestJson('/api/library', ApiLibraryResponseSchema)
+        .then((library) => {
+          if (!active) return;
+          setFolders(library.folders);
+          setLooseFiles(library.looseFiles);
+          setSeries(library.series);
+        })
+        .catch((requestError: unknown) => {
+          if (active) setError(errorMessage(requestError));
+        });
+    }, 350);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [items, route.page]);
+
+  const rematch = async (item: ApiInboxItem) => {
+    setIsRematching(true);
+    try {
+      const updatedItem = await requestJson(
+        `/api/inbox/${encodeURIComponent(item.id)}/rematch`,
+        ApiInboxItemSchema,
+        { method: 'POST' },
+      );
+      setItems((current) => upsertItem(current, updatedItem));
+      setError(null);
+    } catch (requestError) {
+      setError(errorMessage(requestError));
+    } finally {
+      setIsRematching(false);
+    }
+  };
+
+  const acceptCandidate = async (item: ApiInboxItem, tmdbId: number) => {
+    if (
+      !window.confirm(
+        item.mediaType === 'episode'
+          ? 'Accetto questa serie, creo NFO e immagini e organizzo l’episodio nella cartella della stagione?'
+          : 'Accetto questo abbinamento, creo NFO e locandine e sposto il film nella cartella dedicata?',
+      )
+    )
+      return;
+    setAcceptingCandidateId(tmdbId);
+    try {
+      await requestJson(
+        `/api/inbox/${encodeURIComponent(item.id)}/accept`,
+        ApiMovieMetadataRefreshResponseSchema,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ tmdbId, organize: true, approved: true }),
+        },
+      );
+      await Promise.all([
+        requestJson('/api/inbox', ApiInboxListResponseSchema),
+        requestJson('/api/library', ApiLibraryResponseSchema),
+      ]).then(([inbox, library]) => {
+        setItems(inbox.items);
+        setFolders(library.folders);
+        setLooseFiles(library.looseFiles);
+        setSeries(library.series);
+      });
+      setError(null);
+      navigate(
+        route.page === 'detail' && route.from === 'library'
+          ? '/library'
+          : '/inbox',
+      );
+    } catch (requestError) {
+      setError(errorMessage(requestError));
+    } finally {
+      setAcceptingCandidateId(null);
+    }
+  };
+
+  const activeSection = route.page === 'detail' ? route.from : route.page;
+
+  return (
+    <div className="app-shell">
+      <AppSidebar
+        activeSection={activeSection}
+        inboxCount={
+          items.filter((item) => item.status !== 'missing' && !item.accepted)
+            .length
+        }
+        isConnected={isConnected}
+        onNavigate={navigate}
+      />
+      <main className="main-panel">
+        <ActivityHeader activity={activity} isConnected={isConnected} />
+        <div className="page-content">
+          {error && (
+            <ErrorBanner message={error} onDismiss={() => setError(null)} />
+          )}
+          {route.page === 'inbox' && (
+            <InboxPage
+              items={items}
+              isLoading={isLoading}
+              onOpen={(id) => navigate(`/inbox/${encodeURIComponent(id)}`)}
+            />
+          )}
+          {route.page === 'library' && (
+            <LibraryPage
+              folders={folders}
+              looseFiles={looseFiles}
+              series={series}
+              isLoading={isLoading}
+              onOpen={(id) =>
+                navigate(`/inbox/${encodeURIComponent(id)}?from=library`)
+              }
+              onRefresh={() => void refreshLibrary()}
+            />
+          )}
+          {route.page === 'detail' && (
+            <DetailPage
+              item={selectedItem}
+              isLoading={isLoading}
+              isRematching={isRematching}
+              acceptingCandidateId={acceptingCandidateId}
+              onBack={() =>
+                navigate(route.from === 'library' ? '/library' : '/inbox')
+              }
+              onRematch={() => selectedItem && void rematch(selectedItem)}
+              onAccept={(tmdbId) =>
+                selectedItem && void acceptCandidate(selectedItem, tmdbId)
+              }
+            />
+          )}
+          {route.page === 'history' && <HistoryPage />}
+        </div>
+      </main>
+    </div>
+  );
+};
