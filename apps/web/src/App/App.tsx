@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ApiInboxItemSchema,
   ApiInboxListResponseSchema,
   ApiLibraryResponseSchema,
   ApiMovieMetadataRefreshResponseSchema,
+  type ApiSettingsResponse,
   type ApiInboxItem,
   type ApiLibraryFolder,
   type ApiLibraryLooseFile,
@@ -21,6 +22,9 @@ import { HistoryPage } from '../pages/HistoryPage/HistoryPage';
 import { InboxPage } from '../pages/InboxPage/InboxPage';
 import { LibraryPage } from '../pages/LibraryPage/LibraryPage';
 import { SettingsPage } from '../pages/SettingsPage/SettingsPage';
+import { restartServer } from './restart-server';
+import { ConfirmDialog } from '../design-system/ConfirmDialog/ConfirmDialog';
+import { useConfirm } from '../design-system/ConfirmDialog/useConfirm';
 
 const upsertItem = (
   items: ApiInboxItem[],
@@ -32,17 +36,22 @@ const upsertItem = (
 };
 
 export const App = () => {
+  const confirmation = useConfirm();
   const [route, setRoute] = useState<Route>(readRoute);
   const [items, setItems] = useState<ApiInboxItem[]>([]);
   const [folders, setFolders] = useState<ApiLibraryFolder[]>([]);
   const [looseFiles, setLooseFiles] = useState<ApiLibraryLooseFile[]>([]);
   const [series, setSeries] = useState<ApiLibrarySeries[]>([]);
+  const [serverSettings, setServerSettings] =
+    useState<ApiSettingsResponse | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [isRestarting, setIsRestarting] = useState(false);
   const [isRematching, setIsRematching] = useState(false);
   const [acceptingCandidateId, setAcceptingCandidateId] = useState<
     number | null
   >(null);
   const [error, setError] = useState<string | null>(null);
+  const restartController = useRef<AbortController | null>(null);
   const handleInboxItem = useCallback((item: ApiInboxItem) => {
     setItems((current) => upsertItem(current, item));
   }, []);
@@ -66,6 +75,8 @@ export const App = () => {
     return () => window.removeEventListener('popstate', handlePopState);
   }, []);
 
+  useEffect(() => () => restartController.current?.abort(), []);
+
   useEffect(() => {
     let active = true;
     Promise.all([
@@ -78,7 +89,6 @@ export const App = () => {
         setFolders(library.folders);
         setLooseFiles(library.looseFiles);
         setSeries(library.series);
-        setError(null);
       })
       .catch((requestError: unknown) => {
         if (active) setError(errorMessage(requestError));
@@ -109,6 +119,29 @@ export const App = () => {
       setError(null);
     } catch (requestError) {
       setError(errorMessage(requestError));
+    }
+  };
+
+  const restartSavedSettings = async () => {
+    if (
+      isRestarting ||
+      !(await confirmation.confirm(
+        'Riavviare il server per applicare le impostazioni salvate? Le eventuali modifiche non salvate andranno perse.',
+      ))
+    )
+      return;
+    const controller = new AbortController();
+    restartController.current?.abort();
+    restartController.current = controller;
+    setIsRestarting(true);
+    setError(null);
+    try {
+      await restartServer(controller.signal);
+      window.location.reload();
+    } catch (requestError) {
+      if (!controller.signal.aborted) setError(errorMessage(requestError));
+    } finally {
+      if (!controller.signal.aborted) setIsRestarting(false);
     }
   };
 
@@ -152,11 +185,11 @@ export const App = () => {
 
   const acceptCandidate = async (item: ApiInboxItem, tmdbId: number) => {
     if (
-      !window.confirm(
+      !(await confirmation.confirm(
         item.mediaType === 'episode'
           ? 'Accetto questa serie, creo NFO e immagini e organizzo l’episodio nella cartella della stagione?'
           : 'Accetto questo abbinamento, creo NFO e locandine e sposto il film nella cartella dedicata?',
-      )
+      ))
     )
       return;
     setAcceptingCandidateId(tmdbId);
@@ -185,7 +218,7 @@ export const App = () => {
           ? '/library/serie-tv'
           : route.page === 'detail' && route.from === 'library-movies'
             ? '/library/film'
-          : '/inbox',
+            : '/inbox',
       );
     } catch (requestError) {
       setError(errorMessage(requestError));
@@ -196,7 +229,9 @@ export const App = () => {
 
   const activeSection =
     route.page === 'detail'
-      ? route.from.startsWith('library') ? 'library' : route.from
+      ? route.from === 'library-tv' || route.from === 'library-movies'
+        ? 'library'
+        : route.from
       : route.page;
   const activeLibraryCategory =
     route.page === 'library'
@@ -269,9 +304,23 @@ export const App = () => {
             />
           )}
           {route.page === 'history' && <HistoryPage />}
-          {route.page === 'settings' && <SettingsPage />}
+          {route.page === 'settings' && (
+            <SettingsPage
+              settings={serverSettings}
+              isRestarting={isRestarting}
+              onSettingsChange={setServerSettings}
+              onRestart={() => void restartSavedSettings()}
+            />
+          )}
         </div>
       </main>
+      {confirmation.message !== null && (
+        <ConfirmDialog
+          message={confirmation.message}
+          onCancel={() => confirmation.respond(false)}
+          onConfirm={() => confirmation.respond(true)}
+        />
+      )}
     </div>
   );
 };

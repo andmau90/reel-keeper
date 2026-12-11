@@ -14,6 +14,7 @@ import type {
   ApiLibraryFolder,
   ApiLibrarySeries,
   ApiMovieMetadataResponse,
+  ApiSettingsResponse,
 } from '@reelkeeper/shared';
 import { App } from '../App.js';
 import type { ReactElement } from 'react';
@@ -80,11 +81,38 @@ const mockApi = (
   historyBatches: ApiHistoryBatch[] = [],
   series: ApiLibrarySeries[] = [],
   initialItem: ApiInboxItem = inboxItem,
+  settingsOverride: Partial<ApiSettingsResponse> = {},
 ): ReturnType<typeof vi.fn> => {
   const fetchMock = vi.fn(
     async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (url === '/api/settings') {
+        if (init?.method === 'PUT') {
+          const submitted = JSON.parse(String(init.body)) as {
+            libraryRoot: string;
+            pollIntervalSeconds: number;
+            stabilitySeconds: number;
+          };
+          return jsonResponse({
+            active: {
+              libraryRoot: '/media/movies',
+              pollIntervalSeconds: 5,
+              stabilitySeconds: 15,
+              tmdbTokenConfigured: true,
+            },
+            saved: {
+              ...submitted,
+              tmdbTokenConfigured: true,
+            },
+            restartRequired: true,
+            restartAvailable: false,
+            tokenChangePending: false,
+            canChangeLibrary: false,
+            dataDirectory: '/app/data',
+            listenHost: '127.0.0.1',
+            listenPort: 3000,
+          });
+        }
         const values = {
           libraryRoot: '/media/movies',
           pollIntervalSeconds: 5,
@@ -95,11 +123,13 @@ const mockApi = (
           active: values,
           saved: values,
           restartRequired: false,
+          restartAvailable: false,
           tokenChangePending: false,
           canChangeLibrary: false,
           dataDirectory: '/app/data',
           listenHost: '127.0.0.1',
           listenPort: 3000,
+          ...settingsOverride,
         });
       }
       if (url === '/api/inbox') {
@@ -227,6 +257,66 @@ describe('App', () => {
     expect(screen.getByRole('combobox', { name: 'Aspetto' })).toHaveValue(
       'light',
     );
+  });
+
+  it('shows save, restart and the restart warning at the top of settings only when needed', async () => {
+    mockApi(inboxItem, [], [], inboxItem, {
+      restartRequired: true,
+      restartAvailable: true,
+    });
+    window.history.replaceState({}, '', '/library/film');
+    render(<App />);
+    expect(
+      await screen.findByRole('heading', { name: 'Film', exact: true }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Riavvia' }),
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Impostazioni' }));
+    await screen.findByLabelText('Cartella della libreria');
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Salva impostazioni' }),
+      ).toBeEnabled(),
+    );
+    expect(screen.getByRole('button', { name: 'Riavvia' })).toBeInTheDocument();
+    expect(screen.getByText(/Riavvio richiesto/)).toBeInTheDocument();
+  });
+
+  it('hides the restart action when there are no saved changes awaiting restart', async () => {
+    mockApi();
+    window.history.replaceState({}, '', '/settings');
+    render(<App />);
+    await screen.findByLabelText('Cartella della libreria');
+    expect(
+      screen.queryByRole('button', { name: 'Riavvia' }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Salva impostazioni' }),
+    ).toBeInTheDocument();
+  });
+
+  it('shows the saved-settings confirmation at the top and clears it when settings change', async () => {
+    mockApi();
+    window.history.replaceState({}, '', '/settings');
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    render(<App />);
+    const pollInterval = await screen.findByLabelText(
+      'Intervallo scansioni (secondi)',
+    );
+    fireEvent.change(pollInterval, { target: { value: '8' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Salva impostazioni' }));
+    const message = await screen.findByText(/Impostazioni salvate/);
+    expect(message.closest('.settings-save-alert')).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        /Riavvio richiesto: i valori salvati non sono ancora attivi/,
+      ),
+    ).toBeInTheDocument();
+
+    fireEvent.change(pollInterval, { target: { value: '9' } });
+    expect(screen.queryByText(/Impostazioni salvate/)).not.toBeInTheDocument();
   });
 
   it('shows live analysis, saving and organization in the header and clears disconnected activity', async () => {
@@ -429,11 +519,14 @@ describe('App', () => {
       await screen.findByText('Quiet Signal · S01E02'),
     ).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Libreria' }));
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Serie TV', exact: true }),
+    );
     expect(
       await screen.findByRole('heading', { name: 'Quiet Signal (2020)' }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole('heading', { name: 'Film', exact: true }),
+      screen.getByRole('heading', { name: 'Serie TV', exact: true }),
     ).toBeInTheDocument();
     fireEvent.click(screen.getByText('Stagione 1 · 1 episodio'));
     fireEvent.click(
@@ -462,7 +555,7 @@ describe('App', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'Libreria' }));
     expect(
-      await screen.findByRole('heading', { name: 'Libreria' }),
+      await screen.findByRole('heading', { name: 'Film', exact: true }),
     ).toBeInTheDocument();
     fireEvent.click(
       screen.getByRole('button', { name: 'Apri Amber Coast (2004)' }),

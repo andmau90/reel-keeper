@@ -46,15 +46,13 @@ export const LibraryPage = ({
     </PageHeading>
     {isLoading ? (
       <LoadingState />
-    ) : category === 'movies'
-      ? folders.length === 0 && looseFiles.length === 0
-        ? (
-      <EmptyState
-        title="Nessun film in libreria"
-        description="Le cartelle e i file film appariranno qui."
-      />
-          )
-        : (
+    ) : category === 'movies' ? (
+      folders.length === 0 && looseFiles.length === 0 ? (
+        <EmptyState
+          title="Nessun film in libreria"
+          description="Le cartelle e i file film appariranno qui."
+        />
+      ) : (
         <div className="library-grid">
           {looseFiles.map((file) => (
             <MovieCard key={file.videoPath} movie={file} onOpen={onOpen} />
@@ -63,20 +61,18 @@ export const LibraryPage = ({
             <MovieCard key={folder.folderPath} movie={folder} onOpen={onOpen} />
           ))}
         </div>
-          )
-      : series.length === 0
-        ? (
+      )
+    ) : series.length === 0 ? (
       <EmptyState
         title="Nessuna serie TV in libreria"
         description="Le serie organizzate appariranno qui."
       />
-          )
-        : (
+    ) : (
       <section className="series-library" aria-label="Serie TV">
         {series.map((show) => (
           <SeriesCard key={show.key} show={show} onOpen={onOpen} />
         ))}
       </section>
-          )}
+    )}
   </section>
 );

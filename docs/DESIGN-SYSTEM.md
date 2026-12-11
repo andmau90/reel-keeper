@@ -37,6 +37,7 @@ Private CSS and tests live beside it, with tests in its direct `__tests__` child
 | `Badge`         | Neutral, info, success, warning, or danger status label.                                                                                                               |
 | `Surface`       | Shared card/container; supports div, section, article, aside and padding variants.                                                                                     |
 | `Alert`         | Info, success, warning, danger feedback; danger uses `role="alert"`, other tones use `role="status"`. Supports an accessible dismiss action.                           |
+| `ConfirmDialog` | Themed modal confirmation with explicit approval, cancellation, Escape support, and focus management; pair with `useConfirm` for asynchronous decisions.             |
 | `FormField`     | Labelled control wrapper with optional description and error. Requires `htmlFor`.                                                                                      |
 | `TextInput`     | Native input props/ref with consistent appearance and `invalid` state.                                                                                                 |
 | `TextArea`      | Native textarea props/ref with consistent appearance and `invalid` state.                                                                                              |
@@ -47,7 +48,7 @@ Private CSS and tests live beside it, with tests in its direct `__tests__` child
 
 Domain-specific components such as StatusBadge and MetadataInput remain in
 `components`; they translate domain meaning into these shared primitives.
-Native confirmation dialogs remain unchanged for approval-sensitive actions.
+Approval-sensitive actions use `ConfirmDialog` rather than browser confirmation prompts.
 Unused widgets, a second routing system, and an external component library are
 not part of this design system.
 

@@ -1,8 +1,10 @@
 .server-settings {
+  display: grid;
+  gap: var(--space-5);
   margin-top: var(--space-6);
 }
 .server-settings .ds-alert {
-  margin-block: var(--space-4);
+  margin: 0;
 }
 .server-settings fieldset {
   display: grid;
@@ -12,9 +14,8 @@
   padding: 0;
   border: 0;
 }
-.server-settings-legend {
-  margin-bottom: var(--space-4);
-  font-weight: 600;
+.server-settings-section {
+  min-width: 0;
 }
 .server-settings-timings {
   display: grid;

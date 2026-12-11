@@ -2,7 +2,7 @@ import {
   ApiServerInstanceSchema,
   ApiSettingsResponseSchema,
 } from '@reelkeeper/shared';
-import { requestJson } from '../../../utils/api';
+import { requestJson } from '../utils/api';
 
 const delay = (signal: AbortSignal) =>
   new Promise<void>((resolve, reject) => {

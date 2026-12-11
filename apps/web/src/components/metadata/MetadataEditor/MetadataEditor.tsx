@@ -18,6 +18,8 @@ import { FormField } from '../../../design-system/FormField/FormField';
 import { Select } from '../../../design-system/Select/Select';
 import { Surface } from '../../../design-system/Surface/Surface';
 import { Alert } from '../../../design-system/Alert/Alert';
+import { ConfirmDialog } from '../../../design-system/ConfirmDialog/ConfirmDialog';
+import { useConfirm } from '../../../design-system/ConfirmDialog/useConfirm';
 import './MetadataEditor.css';
 
 interface MetadataEditorProps {
@@ -26,6 +28,7 @@ interface MetadataEditorProps {
 }
 
 export const MetadataEditor = ({ item, onCancel }: MetadataEditorProps) => {
+  const confirmation = useConfirm();
   const tmdbSelectId = useId();
   const [current, setCurrent] = useState<MovieMetadataValues | null>(null);
   const [form, setForm] = useState<MetadataFormState | null>(null);
@@ -84,10 +87,10 @@ export const MetadataEditor = ({ item, onCancel }: MetadataEditorProps) => {
     setIsDirty(true);
   };
 
-  const closeEditor = () => {
+  const closeEditor = async () => {
     if (
       isDirty &&
-      !window.confirm('Chiudere senza salvare le modifiche ai metadati?')
+      !(await confirmation.confirm('Chiudere senza salvare le modifiche ai metadati?'))
     )
       return;
     onCancel();
@@ -97,9 +100,9 @@ export const MetadataEditor = ({ item, onCancel }: MetadataEditorProps) => {
     event.preventDefault();
     if (!current || !form || tmdbId === null) return;
     if (
-      !window.confirm(
+      !(await confirmation.confirm(
         'Applico i metadati al file NFO? Questa modifica crea una voce annullabile nella cronologia.',
-      )
+      ))
     )
       return;
 
@@ -207,6 +210,13 @@ export const MetadataEditor = ({ item, onCancel }: MetadataEditorProps) => {
           </Button>
         </div>
       </form>
+      {confirmation.message !== null && (
+        <ConfirmDialog
+          message={confirmation.message}
+          onCancel={() => confirmation.respond(false)}
+          onConfirm={() => confirmation.respond(true)}
+        />
+      )}
     </Surface>
   );
 };

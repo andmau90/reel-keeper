@@ -1,0 +1,4 @@
+.settings-restart-alert,
+.settings-save-alert {
+  margin-bottom: var(--space-5);
+}

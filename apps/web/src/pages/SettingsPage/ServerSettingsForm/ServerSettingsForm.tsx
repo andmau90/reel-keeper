@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import type { FormEvent } from 'react';
 import {
   ApiSettingsResponseSchema,
@@ -13,9 +13,18 @@ import { TextInput } from '../../../design-system/TextInput/TextInput';
 import { LoadingState } from '../../../components/LoadingState/LoadingState';
 import { errorMessage, requestJson } from '../../../utils/api';
 import './ServerSettingsForm.css';
-import { restartServer } from './restart-server';
 
-export const ServerSettingsForm = () => {
+interface ServerSettingsFormProps {
+  onSettingsChange: (settings: ApiSettingsResponse) => void;
+  onSaveAvailabilityChange: (canSave: boolean) => void;
+  onSaveStatusChange: (saved: boolean) => void;
+}
+
+export const ServerSettingsForm = ({
+  onSettingsChange,
+  onSaveAvailabilityChange,
+  onSaveStatusChange,
+}: ServerSettingsFormProps) => {
   const id = useId();
   const [settings, setSettings] = useState<ApiSettingsResponse | null>(null);
   const [libraryRoot, setLibraryRoot] = useState('');
@@ -25,28 +34,11 @@ export const ServerSettingsForm = () => {
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [saved, setSaved] = useState(false);
   const [attempt, setAttempt] = useState(0);
-  const [isRestarting, setIsRestarting] = useState(false);
-  const restartController = useRef<AbortController | null>(null);
 
-  useEffect(() => () => restartController.current?.abort(), []);
-
-  const restart = async () => {
-    const controller = new AbortController();
-    restartController.current?.abort();
-    restartController.current = controller;
-    setIsRestarting(true);
-    setError(null);
-    try {
-      await restartServer(controller.signal);
-      window.location.reload();
-    } catch (cause) {
-      if (!controller.signal.aborted) setError(errorMessage(cause));
-    } finally {
-      if (!controller.signal.aborted) setIsRestarting(false);
-    }
-  };
+  useEffect(() => {
+    onSaveAvailabilityChange(!isLoading && Boolean(settings) && !isSaving);
+  }, [isLoading, isSaving, onSaveAvailabilityChange, settings]);
 
   useEffect(() => {
     let active = true;
@@ -57,6 +49,7 @@ export const ServerSettingsForm = () => {
         setLibraryRoot(response.saved.libraryRoot);
         setPollInterval(String(response.saved.pollIntervalSeconds));
         setStability(String(response.saved.stabilitySeconds));
+        onSettingsChange(response);
       })
       .catch((cause: unknown) => {
         if (active) setError(errorMessage(cause));
@@ -67,19 +60,13 @@ export const ServerSettingsForm = () => {
     return () => {
       active = false;
     };
-  }, [attempt]);
+  }, [attempt, onSettingsChange]);
 
   const save = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (isSaving || isRestarting) return;
-    const submitter =
-      event.nativeEvent instanceof SubmitEvent
-        ? event.nativeEvent.submitter
-        : null;
-    const shouldRestart =
-      submitter instanceof HTMLButtonElement && submitter.value === 'restart';
+    if (isSaving) return;
     setError(null);
-    setSaved(false);
+    onSaveStatusChange(false);
     const parsed = ApiSettingsUpdateRequestSchema.safeParse({
       libraryRoot,
       pollIntervalSeconds: Number(pollInterval),
@@ -95,9 +82,7 @@ export const ServerSettingsForm = () => {
     }
     if (
       !window.confirm(
-        shouldRestart
-          ? 'Salvare le impostazioni e riavviare il server per tutti gli utenti? Le operazioni in corso devono prima terminare.'
-          : 'Salvare le impostazioni server? Saranno applicate al prossimo riavvio. Il cambio libreria non sposta i file.',
+        'Salvare le impostazioni server? Saranno applicate al prossimo riavvio. Il cambio libreria non sposta i file.',
       )
     )
       return;
@@ -117,8 +102,8 @@ export const ServerSettingsForm = () => {
       setPollInterval(String(response.saved.pollIntervalSeconds));
       setStability(String(response.saved.stabilitySeconds));
       setToken('');
-      setSaved(true);
-      if (shouldRestart) await restart();
+      onSaveStatusChange(true);
+      onSettingsChange(response);
     } catch (cause) {
       setError(errorMessage(cause));
     } finally {
@@ -127,23 +112,8 @@ export const ServerSettingsForm = () => {
   };
 
   return (
-    <Surface
-      as="section"
-      aria-labelledby={`${id}-heading`}
-      className="server-settings"
-    >
-      <h2 id={`${id}-heading`}>Server e libreria</h2>
-      <p className="muted-copy">
-        Queste preferenze valgono per tutti gli utenti. I valori salvati hanno
-        precedenza sul file .env e si applicano solo dopo il riavvio del server.
-      </p>
+    <div className="server-settings">
       {error && <Alert tone="danger">{error}</Alert>}
-      {isRestarting && (
-        <Alert tone="info">
-          Riavvio in corso… Attendo una nuova istanza e l'applicazione delle
-          impostazioni. Non chiudere la pagina.
-        </Alert>
-      )}
       {isLoading ? (
         <LoadingState />
       ) : !settings ? (
@@ -158,188 +128,163 @@ export const ServerSettingsForm = () => {
         </Button>
       ) : (
         <>
-          {settings.restartRequired && (
-            <Alert tone="warning">
-              Riavvio richiesto: i valori salvati non sono ancora attivi.
-              {settings.tokenChangePending &&
-                ' Anche il nuovo token TMDB è in attesa di riavvio.'}
-            </Alert>
-          )}
-          {saved && (
-            <Alert tone="success">
-              Impostazioni salvate.
-              {settings.restartRequired
-                ? ' Riavvia il server per applicarle.'
-                : ' I valori coincidono con quelli attivi.'}
-            </Alert>
-          )}
+          <Surface
+            as="section"
+            aria-labelledby={`${id}-active-heading`}
+            className="server-settings-section"
+          >
+            <h2 id={`${id}-active-heading`}>Configurazione attiva</h2>
+            <p className="muted-copy">
+              Valori attualmente in uso dal server; sono di sola lettura.
+            </p>
+            <dl className="server-settings-active">
+              <dt>Libreria attiva</dt>
+              <dd>{settings.active.libraryRoot}</dd>
+              <dt>Scansione ogni</dt>
+              <dd>{settings.active.pollIntervalSeconds} secondi</dd>
+              <dt>Attesa stabilità effettiva</dt>
+              <dd>
+                {Math.ceil(
+                  settings.active.stabilitySeconds /
+                    settings.active.pollIntervalSeconds,
+                ) * settings.active.pollIntervalSeconds}{' '}
+                secondi
+              </dd>
+              <dt>Token TMDB attivo</dt>
+              <dd>
+                {settings.active.tmdbTokenConfigured
+                  ? 'Configurato'
+                  : 'Non configurato'}
+              </dd>
+              <dt>Cartella dati e backup</dt>
+              <dd>{settings.dataDirectory}</dd>
+              <dt>Indirizzo server</dt>
+              <dd>{settings.listenHost}</dd>
+              <dt>Porta server</dt>
+              <dd>{settings.listenPort}</dd>
+            </dl>
+          </Surface>
           <form
+            id="server-settings-form"
             aria-label="Impostazioni server"
             onSubmit={(event) => void save(event)}
           >
-            <fieldset disabled={isSaving || isRestarting}>
-              <legend className="server-settings-legend">
-                Preferenze per il prossimo avvio
-              </legend>
-              <FormField
-                label="Cartella della libreria"
-                htmlFor={`${id}-library`}
-                description={
-                  settings.canChangeLibrary
-                    ? 'Percorso assoluto di una cartella esistente sul server. Il cambio non sposta i file.'
-                    : 'Cambio bloccato: sono presenti elementi o cronologia. Per una nuova libreria usa una cartella dati separata.'
-                }
+            <fieldset disabled={isSaving}>
+              <Surface
+                as="section"
+                aria-labelledby={`${id}-token-heading`}
+                className="server-settings-section"
               >
-                <TextInput
-                  id={`${id}-library`}
-                  value={libraryRoot}
-                  required
-                  readOnly={
-                    !settings.canChangeLibrary &&
-                    settings.saved.libraryRoot === settings.active.libraryRoot
+                <h2 id={`${id}-token-heading`}>Token TMDB</h2>
+                <FormField
+                  label="Nuovo token TMDB"
+                  htmlFor={`${id}-token`}
+                  description="Lascia vuoto per mantenere il token salvato. Il valore esistente non viene mai restituito al browser."
+                >
+                  <TextInput
+                    id={`${id}-token`}
+                    type="password"
+                    autoComplete="new-password"
+                    maxLength={4096}
+                    value={token}
+                    aria-describedby={`${id}-token-description`}
+                    onChange={(event) => {
+                      setToken(event.target.value);
+                      onSaveStatusChange(false);
+                    }}
+                  />
+                </FormField>
+                <p className="muted-copy">
+                  Token salvato:{' '}
+                  {settings.saved.tmdbTokenConfigured
+                    ? 'configurato'
+                    : 'non configurato'}
+                  . Il token è un segreto sul server: proteggi l’accesso a
+                  questa pagina e alla cartella dati.
+                </p>
+              </Surface>
+              <Surface
+                as="section"
+                aria-labelledby={`${id}-library-heading`}
+                className="server-settings-section"
+              >
+                <h2 id={`${id}-library-heading`}>Configurazione libreria</h2>
+                <p className="muted-copy">
+                  Queste preferenze valgono per tutti gli utenti e si applicano
+                  solo dopo il riavvio del server. I valori salvati hanno
+                  precedenza sul file .env.
+                </p>
+                <FormField
+                  label="Cartella della libreria"
+                  htmlFor={`${id}-library`}
+                  description={
+                    settings.canChangeLibrary
+                      ? 'Percorso assoluto di una cartella esistente sul server. Il cambio non sposta i file.'
+                      : 'Cambio bloccato: sono presenti elementi o cronologia. Per una nuova libreria usa una cartella dati separata.'
                   }
-                  aria-describedby={`${id}-library-description`}
-                  onChange={(event) => {
-                    setLibraryRoot(event.target.value);
-                    setSaved(false);
-                  }}
-                />
-              </FormField>
-              <div className="server-settings-timings">
-                <FormField
-                  label="Intervallo scansioni (secondi)"
-                  htmlFor={`${id}-poll`}
-                  description="Tempo tra due scansioni della libreria."
                 >
                   <TextInput
-                    id={`${id}-poll`}
-                    type="number"
-                    min={1}
-                    max={2147483}
-                    step={1}
+                    id={`${id}-library`}
+                    value={libraryRoot}
                     required
-                    value={pollInterval}
-                    aria-describedby={`${id}-poll-description`}
+                    readOnly={
+                      !settings.canChangeLibrary &&
+                      settings.saved.libraryRoot === settings.active.libraryRoot
+                    }
+                    aria-describedby={`${id}-library-description`}
                     onChange={(event) => {
-                      setPollInterval(event.target.value);
-                      setSaved(false);
+                      setLibraryRoot(event.target.value);
+                      onSaveStatusChange(false);
                     }}
                   />
                 </FormField>
-                <FormField
-                  label="Attesa file stabile (secondi)"
-                  htmlFor={`${id}-stability`}
-                  description="Arrotondata per eccesso a un multiplo dell'intervallo scansioni."
-                >
-                  <TextInput
-                    id={`${id}-stability`}
-                    type="number"
-                    min={1}
-                    max={2147483}
-                    step={1}
-                    required
-                    value={stability}
-                    aria-describedby={`${id}-stability-description`}
-                    onChange={(event) => {
-                      setStability(event.target.value);
-                      setSaved(false);
-                    }}
-                  />
-                </FormField>
-              </div>
-              <FormField
-                label="Nuovo token TMDB"
-                htmlFor={`${id}-token`}
-                description="Lascia vuoto per mantenere il token salvato. Il valore esistente non viene mai restituito al browser."
-              >
-                <TextInput
-                  id={`${id}-token`}
-                  type="password"
-                  autoComplete="new-password"
-                  maxLength={4096}
-                  value={token}
-                  aria-describedby={`${id}-token-description`}
-                  onChange={(event) => {
-                    setToken(event.target.value);
-                    setSaved(false);
-                  }}
-                />
-              </FormField>
-              <p className="muted-copy">
-                Token salvato:{' '}
-                {settings.saved.tmdbTokenConfigured
-                  ? 'configurato'
-                  : 'non configurato'}
-                .
-              </p>
-              <Button variant="primary" type="submit" isLoading={isSaving}>
-                Salva impostazioni server
-              </Button>
-              <Button
-                type="submit"
-                name="action"
-                value="restart"
-                disabled={!settings.restartAvailable}
-              >
-                Salva e riavvia
-              </Button>
+                <div className="server-settings-timings">
+                  <FormField
+                    label="Intervallo scansioni (secondi)"
+                    htmlFor={`${id}-poll`}
+                    description="Tempo tra due scansioni della libreria."
+                  >
+                    <TextInput
+                      id={`${id}-poll`}
+                      type="number"
+                      min={1}
+                      max={2147483}
+                      step={1}
+                      required
+                      value={pollInterval}
+                      aria-describedby={`${id}-poll-description`}
+                      onChange={(event) => {
+                        setPollInterval(event.target.value);
+                        onSaveStatusChange(false);
+                      }}
+                    />
+                  </FormField>
+                  <FormField
+                    label="Attesa file stabile (secondi)"
+                    htmlFor={`${id}-stability`}
+                    description="Arrotondata per eccesso a un multiplo dell'intervallo scansioni."
+                  >
+                    <TextInput
+                      id={`${id}-stability`}
+                      type="number"
+                      min={1}
+                      max={2147483}
+                      step={1}
+                      required
+                      value={stability}
+                      aria-describedby={`${id}-stability-description`}
+                      onChange={(event) => {
+                        setStability(event.target.value);
+                        onSaveStatusChange(false);
+                      }}
+                    />
+                  </FormField>
+                </div>
+              </Surface>
             </fieldset>
           </form>
-          {settings.restartAvailable ? (
-            <Button
-              disabled={isSaving || isRestarting}
-              onClick={() => {
-                if (
-                  window.confirm(
-                    'Riavviare il server con le impostazioni già salvate? Le modifiche non salvate nel modulo andranno perse.',
-                  )
-                ) {
-                  void restart();
-                }
-              }}
-            >
-              Riavvia con impostazioni salvate
-            </Button>
-          ) : (
-            <p className="muted-copy">
-              Riavvio dalla pagina non disponibile: avvia il server tramite pnpm
-              --filter @reelkeeper/server start o lo script Synology aggiornato.
-            </p>
-          )}
-          <h3>Configurazione attiva (sola lettura)</h3>
-          <dl className="server-settings-active">
-            <dt>Libreria attiva</dt>
-            <dd>{settings.active.libraryRoot}</dd>
-            <dt>Scansione ogni</dt>
-            <dd>{settings.active.pollIntervalSeconds} secondi</dd>
-            <dt>Attesa stabilità effettiva</dt>
-            <dd>
-              {Math.ceil(
-                settings.active.stabilitySeconds /
-                  settings.active.pollIntervalSeconds,
-              ) * settings.active.pollIntervalSeconds}{' '}
-              secondi
-            </dd>
-            <dt>Token TMDB attivo</dt>
-            <dd>
-              {settings.active.tmdbTokenConfigured
-                ? 'Configurato'
-                : 'Non configurato'}
-            </dd>
-            <dt>Cartella dati e backup</dt>
-            <dd>{settings.dataDirectory}</dd>
-            <dt>Indirizzo server</dt>
-            <dd>{settings.listenHost}</dd>
-            <dt>Porta server</dt>
-            <dd>{settings.listenPort}</dd>
-          </dl>
-          <p className="muted-copy">
-            Cartella dati, host e porta si modificano solo nella configurazione
-            di avvio. Il token salvato è un segreto sul server: proteggi
-            l'accesso a questa pagina e alla cartella dati.
-          </p>
         </>
       )}
-    </Surface>
+    </div>
   );
 };

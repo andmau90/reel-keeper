@@ -10,6 +10,8 @@ import { formatEpisode } from '../../utils/formatters';
 import { Button } from '../../design-system/Button/Button';
 import { Badge } from '../../design-system/Badge/Badge';
 import { Surface } from '../../design-system/Surface/Surface';
+import { ConfirmDialog } from '../../design-system/ConfirmDialog/ConfirmDialog';
+import { useConfirm } from '../../design-system/ConfirmDialog/useConfirm';
 import './DetailPage.css';
 
 interface DetailPageProps {
@@ -48,6 +50,7 @@ export const DetailPage = ({
   onRematch,
   onAccept,
 }: DetailPageProps) => {
+  const confirmation = useConfirm();
   const [isEditing, setIsEditing] = useState(false);
   if (isLoading) return <LoadingState />;
   if (!item) {
@@ -88,12 +91,12 @@ export const DetailPage = ({
           {!item.accepted && <StatusBadge status={item.status} />}
           <Button
             disabled={!item.videoPath}
-            onClick={() => {
+            onClick={async () => {
               if (
                 isEditing &&
-                !window.confirm(
+                !(await confirmation.confirm(
                   'Chiudere senza salvare le modifiche ai metadati?',
-                )
+                ))
               )
                 return;
               setIsEditing((current) => !current);
@@ -150,6 +153,13 @@ export const DetailPage = ({
       </div>
       {isEditing && item.videoPath && (
         <MetadataEditor item={item} onCancel={() => setIsEditing(false)} />
+      )}
+      {confirmation.message !== null && (
+        <ConfirmDialog
+          message={confirmation.message}
+          onCancel={() => confirmation.respond(false)}
+          onConfirm={() => confirmation.respond(true)}
+        />
       )}
     </section>
   );

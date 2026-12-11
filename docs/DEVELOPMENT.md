@@ -78,11 +78,13 @@ require explicit confirmation and a server restart; the UI distinguishes
 active settings from saved values awaiting restart. Appearance remains a
 browser-local preference applied immediately.
 
-Use **Salva e riavvia** to save and restart, or **Riavvia con impostazioni
-salvate** to apply values already saved. The page waits for a new instance and
-verifies that saved settings are active before reloading. After 90 seconds it
-shows an explicit timeout; check the logs rather than assuming success. Leaving
-the page cancels browser polling, not an already accepted restart.
+Use **Salva impostazioni** in the Impostazioni page heading to save changes.
+When saved values need a restart, the page shows a warning at the top and the
+**Riavvia** button beside **Salva impostazioni**. It restarts the server using
+the saved values, waits for a new instance, and verifies that the settings are
+active before reloading. After 90 seconds it shows an explicit timeout; check the logs rather
+than assuming success. Leaving the page cancels browser polling, not an already
+accepted restart.
 
 `pnpm --filter @reelkeeper/server start`, `pnpm dev:server`, and the updated
 Synology service launch `dist/supervisor.js`. It keeps a stable parent PID and
