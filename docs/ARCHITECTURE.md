@@ -126,11 +126,17 @@ The web-specific coding rules are recorded in
 
 ## Runtime composition
 
+`apps/server/src/supervisor.ts` is the production and development launcher.
+It forks `server.ts`, forwards orderly shutdown, and relaunches only after an
+explicit restart (exit code 75). A new worker receives a fresh instance UUID,
+allowing the Settings page to confirm a genuine restart rather than an old
+health response. Development mode watches compiled server/shared/core files.
+
 `apps/server/src/server.ts` builds the server dependency graph:
 
-1. load and validate server configuration;
+1. load and validate environment configuration and persisted runtime overrides;
 2. require `TMDB_ACCESS_TOKEN`;
-3. open the SQLite database;
+3. open the SQLite database and verify its library-root ownership;
 4. create the TMDB client and SQLite search cache;
 5. create the operation executor, metadata writer, and library watcher;
 6. create the Fastify application;
@@ -139,6 +145,20 @@ The web-specific coding rules are recorded in
 
 The default listener is `127.0.0.1:3000`. It is intentionally loopback-bound.
 There is no built-in authentication or authorization layer.
+
+`src/settings.ts` owns restart-only server preferences. The settings API exposes
+active and saved values without exposing TMDB credentials. Overrides are written
+atomically to `REELKEEPER_DATA_DIR/runtime-settings.json` and loaded before
+constructing the watcher, TMDB client, executor, or metadata writer. Settings do
+not mutate live dependencies. The restart API acknowledges before closing
+requests and SSE streams and draining watcher work. The Settings page composes the browser-local theme
+selector and its private ServerSettingsForm.
+
+The SQLite `settings` table stores a library-root binding so relative paths and
+undo history cannot silently apply to a different root. A root switch requires
+an empty library database, checked both at save time and again at startup.
+Deployment backups include the optional overrides file, which may contain a
+token and therefore requires the same protection as other credentials.
 
 ## Library scan model
 
@@ -315,7 +335,7 @@ The React application has four main routes:
 - `/inbox`: pending review and recognition results;
 - `/library`: shallow library folder scan;
 - `/history`: latest operation batches and undo controls;
-- `/settings`: browser appearance preferences;
+- `/settings`: browser appearance and restart-only server preferences;
 - `/inbox/:id` or `/library/:id`: item detail view.
 
 It initially loads `/api/inbox` and `/api/library`, and maintains live updates

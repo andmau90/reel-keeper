@@ -1,5 +1,5 @@
 import { acceptInboxCandidate, createServer } from './index.js';
-import { loadServerConfig } from './config.js';
+import { loadRuntimeSettings, ServerSettings } from './settings.js';
 import { openDatabase } from './db/connection.js';
 import { SqliteTmdbSearchCache } from './db/tmdb-search-cache.js';
 import { MovieMetadataWriter } from './filesystem/metadata-writer.js';
@@ -9,15 +9,34 @@ import { InboxEventBus } from './inbox-events.js';
 import { TmdbClient } from './tmdb-client.js';
 
 async function runServer(): Promise<void> {
-  const config = loadServerConfig();
-  const accessToken = process.env.TMDB_ACCESS_TOKEN;
+  const runtime = loadRuntimeSettings();
+  const { config, accessToken } = runtime;
   if (!accessToken) {
     throw new Error('TMDB_ACCESS_TOKEN must be configured.');
   }
 
   const database = openDatabase(config.dataDirectory);
   let server: ReturnType<typeof createServer> | undefined;
+  let shutdownPromise: Promise<void> | undefined;
+  const shutdown = (restart = false): Promise<void> => {
+    if (!shutdownPromise) {
+      shutdownPromise = (async () => {
+        try {
+          await server?.close();
+          database.close();
+          process.exitCode = restart ? 75 : 0;
+        } catch (error) {
+          process.exitCode = 1;
+          throw error;
+        } finally {
+          if (process.connected) process.disconnect();
+        }
+      })();
+    }
+    return shutdownPromise;
+  };
   try {
+    const settings = new ServerSettings(database, runtime);
     const inboxEvents = new InboxEventBus();
     const tmdb = new TmdbClient({
       accessToken,
@@ -66,6 +85,11 @@ async function runServer(): Promise<void> {
       },
     });
     server = createServer({
+      restart:
+        process.env.REELKEEPER_SUPERVISED === '1' && process.send
+          ? () => shutdown(true)
+          : undefined,
+      settings,
       database,
       inboxEvents,
       libraryRoot: config.libraryRoot,
@@ -80,24 +104,36 @@ async function runServer(): Promise<void> {
     });
     server.log.info({ address }, 'ReelKeeper server listening');
 
-    let shutdownPromise: Promise<void> | undefined;
-    const shutdown = () => {
-      if (!shutdownPromise) {
-        shutdownPromise = (async () => {
-          try {
-            await server?.close();
-          } finally {
-            database.close();
-          }
-        })();
-      }
-      void shutdownPromise.catch((error: unknown) => {
+    const requestShutdown = () => {
+      void shutdown().catch((error: unknown) => {
         console.error('ReelKeeper shutdown failed:', error);
         process.exitCode = 1;
       });
     };
-    process.once('SIGINT', shutdown);
-    process.once('SIGTERM', shutdown);
+    process.once('SIGINT', requestShutdown);
+    process.once('SIGTERM', requestShutdown);
+    process.on('message', (message: unknown) => {
+      if (
+        message &&
+        typeof message === 'object' &&
+        'type' in message &&
+        message.type === 'shutdown'
+      ) {
+        requestShutdown();
+      }
+      if (
+        message &&
+        typeof message === 'object' &&
+        'type' in message &&
+        message.type === 'restart'
+      ) {
+        void shutdown(true).catch((error: unknown) => {
+          console.error('ReelKeeper restart failed:', error);
+          process.exitCode = 1;
+        });
+      }
+    });
+    process.once('disconnect', requestShutdown);
   } catch (error) {
     try {
       await server?.close();
@@ -117,4 +153,5 @@ async function runServer(): Promise<void> {
 void runServer().catch((error: unknown) => {
   console.error('ReelKeeper server failed to start:', error);
   process.exitCode = 1;
+  if (process.connected) process.disconnect();
 });

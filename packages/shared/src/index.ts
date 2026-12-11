@@ -1,4 +1,15 @@
 import { z } from 'zod';
+export {
+  ApiSettingsResponseSchema,
+  ApiSettingsUpdateRequestSchema,
+  ServerSettingsValuesSchema,
+  ApiServerInstanceSchema,
+  ApiServerRestartRequestSchema,
+} from './settings.js';
+export type {
+  ApiSettingsResponse,
+  ApiSettingsUpdateRequest,
+} from './settings.js';
 
 /**
  * Validates the server health response shared by the API and web client.

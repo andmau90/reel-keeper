@@ -84,6 +84,24 @@ const mockApi = (
   const fetchMock = vi.fn(
     async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
+      if (url === '/api/settings') {
+        const values = {
+          libraryRoot: '/media/movies',
+          pollIntervalSeconds: 5,
+          stabilitySeconds: 15,
+          tmdbTokenConfigured: true,
+        };
+        return jsonResponse({
+          active: values,
+          saved: values,
+          restartRequired: false,
+          tokenChangePending: false,
+          canChangeLibrary: false,
+          dataDirectory: '/app/data',
+          listenHost: '127.0.0.1',
+          listenPort: 3000,
+        });
+      }
       if (url === '/api/inbox') {
         return jsonResponse({ items: [initialItem] });
       }
@@ -159,6 +177,7 @@ describe('App', () => {
     ).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Impostazioni' }));
+    await screen.findByLabelText('Cartella della libreria');
     expect(window.location.pathname).toBe('/settings');
     expect(
       screen.getByRole('heading', { name: 'Impostazioni' }),
@@ -177,6 +196,7 @@ describe('App', () => {
       screen.queryByRole('combobox', { name: 'Aspetto' }),
     ).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Impostazioni' }));
+    await screen.findByLabelText('Cartella della libreria');
     expect(screen.getByRole('combobox', { name: 'Aspetto' })).toHaveValue(
       'dark',
     );
@@ -187,6 +207,7 @@ describe('App', () => {
     window.history.replaceState({}, '', '/settings');
     localStorage.setItem('reelkeeper.theme', 'light');
     render(<App />);
+    await screen.findByLabelText('Cartella della libreria');
     expect(
       screen.getByRole('heading', { name: 'Impostazioni' }),
     ).toBeInTheDocument();
@@ -199,6 +220,7 @@ describe('App', () => {
       window.history.replaceState({}, '', '/settings');
       window.dispatchEvent(new PopStateEvent('popstate'));
     });
+    await screen.findByLabelText('Cartella della libreria');
     expect(
       screen.getByRole('heading', { name: 'Impostazioni' }),
     ).toBeInTheDocument();

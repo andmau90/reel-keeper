@@ -1,6 +1,7 @@
 import { PageHeading } from '../../components/PageHeading/PageHeading';
 import { Surface } from '../../design-system/Surface/Surface';
 import { ThemeSwitcher } from '../../design-system/theme/ThemeSwitcher/ThemeSwitcher';
+import { ServerSettingsForm } from './ServerSettingsForm/ServerSettingsForm';
 
 export const SettingsPage = () => (
   <section>
@@ -17,5 +18,6 @@ export const SettingsPage = () => (
       </p>
       <ThemeSwitcher />
     </Surface>
+    <ServerSettingsForm />
   </section>
 );

@@ -134,6 +134,14 @@ No video files are deleted by the migration.
 
 ## Server and UI
 
+**Impostazioni** includes appearance preferences and server settings for scan
+timing, the library directory, and secure TMDB token replacement (the existing
+token is never displayed). **Salva e riavvia** applies server changes and waits
+for the replacement instance before reloading the page. Library switching
+is blocked when the database contains items or history. Data directory, host,
+and port are read-only; see [configuration](docs/DEVELOPMENT.md#preferences-saved-from-the-ui)
+for override precedence, credential storage, and recovery.
+
 The server exposes health, inbox, and SSE endpoints and listens on
 `127.0.0.1:3000` by default; `REELKEEPER_HOST` and `REELKEEPER_PORT` can
 override that binding. Read endpoints are `GET /api/health`, `GET /api/inbox`,

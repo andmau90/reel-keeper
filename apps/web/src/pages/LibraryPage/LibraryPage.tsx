@@ -15,6 +15,7 @@ interface LibraryPageProps {
   folders: ApiLibraryFolder[];
   looseFiles: ApiLibraryLooseFile[];
   series: ApiLibrarySeries[];
+  category: 'movies' | 'tv';
   isLoading: boolean;
   onOpen: (id: string) => void;
   onRefresh: () => void;
@@ -24,6 +25,7 @@ export const LibraryPage = ({
   folders,
   looseFiles,
   series,
+  category,
   isLoading,
   onOpen,
   onRefresh,
@@ -31,8 +33,12 @@ export const LibraryPage = ({
   <section>
     <PageHeading
       eyebrow="ARCHIVIO"
-      title="Libreria"
-      description="Film e serie TV, raggruppate per stagione ed episodio."
+      title={category === 'movies' ? 'Film' : 'Serie TV'}
+      description={
+        category === 'movies'
+          ? 'Film organizzati nella libreria.'
+          : 'Serie TV raggruppate per stagione ed episodio.'
+      }
     >
       <Button onClick={onRefresh}>
         <span aria-hidden="true">↻</span> Aggiorna
@@ -40,24 +46,15 @@ export const LibraryPage = ({
     </PageHeading>
     {isLoading ? (
       <LoadingState />
-    ) : folders.length === 0 &&
-      looseFiles.length === 0 &&
-      series.length === 0 ? (
+    ) : category === 'movies'
+      ? folders.length === 0 && looseFiles.length === 0
+        ? (
       <EmptyState
-        title="Nessun video in libreria"
-        description="Le cartelle con file video appariranno qui."
+        title="Nessun film in libreria"
+        description="Le cartelle e i file film appariranno qui."
       />
-    ) : (
-      <>
-        {series.length > 0 && (
-          <section className="series-library" aria-label="Serie TV">
-            <h2>Serie TV</h2>
-            {series.map((show) => (
-              <SeriesCard key={show.key} show={show} onOpen={onOpen} />
-            ))}
-          </section>
-        )}
-        {(folders.length > 0 || looseFiles.length > 0) && <h2>Film</h2>}
+          )
+        : (
         <div className="library-grid">
           {looseFiles.map((file) => (
             <MovieCard key={file.videoPath} movie={file} onOpen={onOpen} />
@@ -66,7 +63,20 @@ export const LibraryPage = ({
             <MovieCard key={folder.folderPath} movie={folder} onOpen={onOpen} />
           ))}
         </div>
-      </>
-    )}
+          )
+      : series.length === 0
+        ? (
+      <EmptyState
+        title="Nessuna serie TV in libreria"
+        description="Le serie organizzate appariranno qui."
+      />
+          )
+        : (
+      <section className="series-library" aria-label="Serie TV">
+        {series.map((show) => (
+          <SeriesCard key={show.key} show={show} onOpen={onOpen} />
+        ))}
+      </section>
+          )}
   </section>
 );

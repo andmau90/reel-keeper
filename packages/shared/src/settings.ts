@@ -1,0 +1,52 @@
+import { z } from 'zod';
+
+const seconds = z.number().int().min(1).max(2_147_483);
+const libraryRoot = z.string().trim().min(1).max(4096);
+const accessToken = z.string().trim().min(1).max(4096).regex(/^\S+$/);
+
+/** Validates the editable server preferences without exposing credentials. */
+export const ServerSettingsValuesSchema = z.object({
+  libraryRoot,
+  pollIntervalSeconds: seconds,
+  stabilitySeconds: z.number().int().positive(),
+  tmdbTokenConfigured: z.boolean(),
+});
+
+/** Validates explicit, restart-required server preference updates. */
+export const ApiSettingsUpdateRequestSchema = z.strictObject({
+  libraryRoot,
+  pollIntervalSeconds: seconds,
+  stabilitySeconds: seconds,
+  tmdbAccessToken: accessToken.optional(),
+  approved: z.literal(true),
+});
+
+/** Validates the redacted settings shown by the administration page. */
+export const ApiSettingsResponseSchema = z.object({
+  restartAvailable: z.boolean().default(false),
+  active: ServerSettingsValuesSchema,
+  saved: ServerSettingsValuesSchema,
+  restartRequired: z.boolean(),
+  tokenChangePending: z.boolean(),
+  canChangeLibrary: z.boolean(),
+  dataDirectory: z.string(),
+  listenHost: z.string(),
+  listenPort: z.number().int().min(1).max(65535),
+});
+
+/** Identifies the running instance, independently of connection reuse or PIDs. */
+export const ApiServerInstanceSchema = z.object({
+  instanceId: z.string().uuid(),
+});
+
+/** Requires approval before gracefully stopping a supervised server instance. */
+export const ApiServerRestartRequestSchema = z.strictObject({
+  approved: z.literal(true),
+});
+
+/** Describes a redacted server settings response. */
+export type ApiSettingsResponse = z.infer<typeof ApiSettingsResponseSchema>;
+/** Describes an explicitly approved preference update. */
+export type ApiSettingsUpdateRequest = z.infer<
+  typeof ApiSettingsUpdateRequestSchema
+>;

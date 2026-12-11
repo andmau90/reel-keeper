@@ -1,0 +1,42 @@
+.server-settings {
+  margin-top: var(--space-6);
+}
+.server-settings .ds-alert {
+  margin-block: var(--space-4);
+}
+.server-settings fieldset {
+  display: grid;
+  min-width: 0;
+  gap: var(--space-5);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.server-settings-legend {
+  margin-bottom: var(--space-4);
+  font-weight: 600;
+}
+.server-settings-timings {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-5);
+}
+.server-settings-active {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  gap: var(--space-3);
+  font-size: var(--font-sm);
+}
+.server-settings-active dt {
+  color: var(--color-text-muted);
+}
+.server-settings-active dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 700px) {
+  .server-settings-timings,
+  .server-settings-active {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

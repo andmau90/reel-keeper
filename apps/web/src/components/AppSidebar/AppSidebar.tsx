@@ -4,6 +4,7 @@ import './AppSidebar.css';
 
 interface AppSidebarProps {
   activeSection: 'inbox' | 'library' | 'history' | 'settings';
+  activeLibraryCategory: 'movies' | 'tv' | null;
   inboxCount: number;
   isConnected: boolean;
   onNavigate: (path: string) => void;
@@ -11,6 +12,7 @@ interface AppSidebarProps {
 
 export const AppSidebar = ({
   activeSection,
+  activeLibraryCategory,
   inboxCount,
   isConnected,
   onNavigate,
@@ -46,7 +48,7 @@ export const AppSidebar = ({
         variant="ghost"
         aria-current={activeSection === 'library' ? 'page' : undefined}
         className={activeSection === 'library' ? 'nav-item active' : 'nav-item'}
-        onClick={() => onNavigate('/library')}
+        onClick={() => onNavigate('/library/film')}
         type="button"
       >
         <span className="nav-icon" aria-hidden="true">
@@ -54,6 +56,38 @@ export const AppSidebar = ({
         </span>
         <span>Libreria</span>
       </Button>
+      {activeSection === 'library' && (
+        <nav className="library-subnav" aria-label="Categorie libreria">
+          <Button
+            variant="ghost"
+            aria-current={
+              activeLibraryCategory === 'movies' ? 'page' : undefined
+            }
+            className={
+              activeLibraryCategory === 'movies'
+                ? 'nav-item subnav-item active'
+                : 'nav-item subnav-item'
+            }
+            onClick={() => onNavigate('/library/film')}
+            type="button"
+          >
+            <span>Film</span>
+          </Button>
+          <Button
+            variant="ghost"
+            aria-current={activeLibraryCategory === 'tv' ? 'page' : undefined}
+            className={
+              activeLibraryCategory === 'tv'
+                ? 'nav-item subnav-item active'
+                : 'nav-item subnav-item'
+            }
+            onClick={() => onNavigate('/library/serie-tv')}
+            type="button"
+          >
+            <span>Serie TV</span>
+          </Button>
+        </nav>
+      )}
       <Button
         variant="ghost"
         aria-current={activeSection === 'history' ? 'page' : undefined}

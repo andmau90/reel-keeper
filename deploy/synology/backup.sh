@@ -38,9 +38,12 @@ if "$SERVICE_SCRIPT" status >/dev/null 2>&1; then
   "$SERVICE_SCRIPT" stop
 fi
 
+set -- reelkeeper.sqlite backups
+if [ -f "$REELKEEPER_DATA_DIR/runtime-settings.json" ]; then
+  set -- "$@" runtime-settings.json
+fi
 tar -czf "$temporary_archive" \
-  -C "$REELKEEPER_DATA_DIR" \
-  reelkeeper.sqlite backups
+  -C "$REELKEEPER_DATA_DIR" "$@"
 mv "$temporary_archive" "$archive"
 find "$BACKUP_DIR" -type f -name 'reelkeeper-*.tar.gz' -mtime +14 \
   -exec rm -f {} \;

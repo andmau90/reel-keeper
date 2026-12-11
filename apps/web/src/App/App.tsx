@@ -181,8 +181,10 @@ export const App = () => {
       });
       setError(null);
       navigate(
-        route.page === 'detail' && route.from === 'library'
-          ? '/library'
+        route.page === 'detail' && route.from === 'library-tv'
+          ? '/library/serie-tv'
+          : route.page === 'detail' && route.from === 'library-movies'
+            ? '/library/film'
           : '/inbox',
       );
     } catch (requestError) {
@@ -192,12 +194,24 @@ export const App = () => {
     }
   };
 
-  const activeSection = route.page === 'detail' ? route.from : route.page;
+  const activeSection =
+    route.page === 'detail'
+      ? route.from.startsWith('library') ? 'library' : route.from
+      : route.page;
+  const activeLibraryCategory =
+    route.page === 'library'
+      ? route.category
+      : route.page === 'detail' && route.from === 'library-tv'
+        ? 'tv'
+        : route.page === 'detail' && route.from === 'library-movies'
+          ? 'movies'
+          : null;
 
   return (
     <div className="app-shell">
       <AppSidebar
         activeSection={activeSection}
+        activeLibraryCategory={activeLibraryCategory}
         inboxCount={
           items.filter((item) => item.status !== 'missing' && !item.accepted)
             .length
@@ -223,9 +237,12 @@ export const App = () => {
               folders={folders}
               looseFiles={looseFiles}
               series={series}
+              category={route.category}
               isLoading={isLoading}
               onOpen={(id) =>
-                navigate(`/inbox/${encodeURIComponent(id)}?from=library`)
+                navigate(
+                  `/inbox/${encodeURIComponent(id)}?from=${route.category === 'tv' ? 'library-tv' : 'library-movies'}`,
+                )
               }
               onRefresh={() => void refreshLibrary()}
             />
@@ -237,7 +254,13 @@ export const App = () => {
               isRematching={isRematching}
               acceptingCandidateId={acceptingCandidateId}
               onBack={() =>
-                navigate(route.from === 'library' ? '/library' : '/inbox')
+                navigate(
+                  route.from === 'library-tv'
+                    ? '/library/serie-tv'
+                    : route.from === 'library-movies'
+                      ? '/library/film'
+                      : '/inbox',
+                )
               }
               onRematch={() => selectedItem && void rematch(selectedItem)}
               onAccept={(tmdbId) =>

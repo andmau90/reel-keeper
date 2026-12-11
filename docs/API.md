@@ -25,6 +25,68 @@ Response `200`:
 }
 ```
 
+## Server settings
+
+### `GET /api/settings`
+
+Returns `active` and `saved` values for `libraryRoot`, `pollIntervalSeconds`,
+`stabilitySeconds`, and the boolean `tmdbTokenConfigured`. Also returns
+`restartRequired`, `tokenChangePending`, `canChangeLibrary`, and the read-only
+`dataDirectory`, `listenHost`, `listenPort`, and `restartAvailable`. Token values are never returned.
+Responses use `Cache-Control: no-store`.
+
+### `PUT /api/settings`
+
+Saves a complete set of editable preferences for the next server startup:
+
+```json
+{
+  "libraryRoot": "/volume1/video",
+  "pollIntervalSeconds": 5,
+  "stabilitySeconds": 15,
+  "approved": true
+}
+```
+
+An optional `tmdbAccessToken` replaces the saved token. Omit it to preserve the
+existing token; empty tokens are rejected. Tokens cannot contain whitespace.
+Times must be whole seconds from 1 through 2147483. Unknown fields and requests
+without explicit approval are rejected with `400`.
+
+The root must be an existing absolute directory, not a symlink, and must not
+overlap the application data directory. Changing it is allowed only with an empty
+library database (no inbox, metadata, movie, or operation/history records).
+Conflicts return `409`; inaccessible paths return `400`; persistence failures
+return `500`. Unconfigured settings endpoints return `503`.
+
+A successful update returns the same redacted shape as GET. It does not restart
+the server, move files, reset the database, or change the running watcher.
+Stability time is rounded up to a whole number of scan intervals.
+
+These are administrative endpoints, not browser-local preferences. There is no
+built-in authentication: retain loopback binding and protect remote access with
+an access-controlled reverse proxy. Do not log request bodies containing tokens.
+
+### `GET /api/server/instance`
+
+Returns `{ "instanceId": "<uuid>" }` with `Cache-Control: no-store`. The ID is
+created for each server instance and changes only when a replacement starts.
+
+### `POST /api/server/restart`
+
+Requires `{ "approved": true }`. Returns `202` with the current `instanceId`
+before initiating graceful shutdown. Existing requests and watcher work finish;
+SSE streams are closed to allow shutdown. The supervisor starts a replacement
+only after successful shutdown with the restart exit code (75).
+
+Returns `400` without approval, `409` if restart was already requested, or `503`
+when the server was started without the supervisor. Settings are saved through
+PUT first; restart never saves the browser's unsent form data.
+
+The UI polls for a different instance ID and confirms that saved settings are
+active before reloading. Waiting is capped at 90 seconds; failures and timeouts
+remain visible and must not be interpreted as successful restart.
+
 ## Inbox
 
 ### `GET /api/inbox`

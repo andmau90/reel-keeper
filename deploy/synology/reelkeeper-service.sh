@@ -4,7 +4,7 @@ set -eu
 SCRIPT_DIR=$(CDPATH= cd "$(dirname "$0")" && pwd)
 . "$SCRIPT_DIR/common.sh"
 
-SERVER_ENTRY="$REELKEEPER_INSTALL_DIR/apps/server/dist/server.js"
+SERVER_ENTRY="$REELKEEPER_INSTALL_DIR/apps/server/dist/supervisor.js"
 
 start() {
   mkdir -p "$REELKEEPER_DATA_DIR" "$LOG_DIR"

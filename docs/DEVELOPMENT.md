@@ -70,6 +70,57 @@ Use a dedicated local test library. `REELKEEPER_DATA_DIR` must not be inside
 
 Never commit `.env` or share a real TMDB token.
 
+### Preferences saved from the UI
+
+The Settings page (`/settings`, **Impostazioni**) can save the library root,
+watcher polling/stability times, and a replacement TMDB token. All server changes
+require explicit confirmation and a server restart; the UI distinguishes
+active settings from saved values awaiting restart. Appearance remains a
+browser-local preference applied immediately.
+
+Use **Salva e riavvia** to save and restart, or **Riavvia con impostazioni
+salvate** to apply values already saved. The page waits for a new instance and
+verifies that saved settings are active before reloading. After 90 seconds it
+shows an explicit timeout; check the logs rather than assuming success. Leaving
+the page cancels browser polling, not an already accepted restart.
+
+`pnpm --filter @reelkeeper/server start`, `pnpm dev:server`, and the updated
+Synology service launch `dist/supervisor.js`. It keeps a stable parent PID and
+starts a replacement worker only after an explicitly requested, successful
+shutdown. Unexpected exits and startup failures stop the supervisor instead of
+entering a restart loop. Direct `node dist/server.js` remains supported but has
+no UI restart capability. Update/restart an existing deployment once manually
+to enable the supervisor.
+
+Server overrides are stored atomically in
+`REELKEEPER_DATA_DIR/runtime-settings.json`, not written into `.env`. Saved values
+take precedence over the corresponding environment values on server startup.
+An omitted replacement token preserves the saved token, or uses the environment
+token if none has been saved. Token validity with TMDB is not checked at save
+time. Host, port, and data directory remain controlled by the environment and
+are shown read-only. The standalone `recognize` CLI still uses its environment
+token, independently of server preferences.
+
+**Treat runtime-settings.json as a secret:** a replaced token is stored in this
+file without encryption and is never returned by the settings API. Files are
+created with owner-only permissions on POSIX. On Windows, restrict the data
+directory's ACL to the service account and trusted administrators. The file and
+its temporary write files are ignored by Git. Synology backups include this
+file when present, so protect backup archives and restore it alongside SQLite.
+
+The library root can change only with an empty database. It must be an existing
+absolute directory, not a symlink, and must not overlap the data directory.
+The database records its library root and checks ownership again at startup:
+if the old watcher records items after a switch was saved, startup refuses to
+associate those records with another library. Cancel the switch before
+restarting, or stop the service and restore `libraryRoot` in the overrides file
+to the previous path. Preserve any token in that file. For an already populated
+library, use a separate data directory and configure its library through the
+environment; do not copy the old database into it.
+
+The settings API has no built-in authentication. Keep the API on loopback and
+apply access control at the reverse proxy before exposing the UI remotely.
+
 ## Local development
 
 Open one terminal for the API:
@@ -79,7 +130,8 @@ pnpm dev:server
 ```
 
 This builds the server and its workspace dependencies, then watches TypeScript
-changes and automatically restarts the API when imported JavaScript changes.
+changes and automatically restarts the API when compiled JavaScript/JSON changes
+in the server, shared, or core output directories.
 Changes in `packages/core` and `packages/shared` are rebuilt too. The server
 loads the root `.env` on every restart. Restart this command after changing
 `.env` or SQL migrations. Press Ctrl+C to stop both processes.
@@ -197,6 +249,7 @@ REELKEEPER_DATA_DIR/
 ├── reelkeeper.sqlite
 ├── reelkeeper.sqlite-shm
 ├── reelkeeper.sqlite-wal
+├── runtime-settings.json       # optional, may contain a secret TMDB token
 └── backups/
     └── <batch>/<operation>.bak
 ```
