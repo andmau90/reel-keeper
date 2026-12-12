@@ -311,6 +311,8 @@ Each completed operation has an output hash. Undo:
 - records `partial_undo` when only part of a batch could be reversed.
 
 Removing a movie, episode video, or associated file requires explicit approval.
+Whole-movie removal additionally requires the server environment variable
+`REELKEEPER_ENABLE_MOVIE_DELETION=true`; it is disabled by default.
 Individual files and complete movie folders are moved into `.reelkeeper-trash`
 inside the library as reversible history operations. The scanner hides this
 reserved directory, and undo restores content only if the original path is

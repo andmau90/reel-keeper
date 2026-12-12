@@ -144,6 +144,7 @@ export const ApiLibraryLooseFileSchema = z.object({
 export const ApiLibraryResponseSchema = z.object({
   folders: z.array(ApiLibraryFolderSchema),
   looseFiles: z.array(ApiLibraryLooseFileSchema),
+  movieDeletionEnabled: z.boolean().default(false),
   series: z
     .array(
       z.object({

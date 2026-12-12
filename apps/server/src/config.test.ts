@@ -25,6 +25,7 @@ describe('loadServerConfig', () => {
       listenPort: 3000,
       watcherPollIntervalMs: 5000,
       watcherStablePolls: 3,
+      movieDeletionEnabled: false,
     });
 
     expect(() =>
@@ -33,6 +34,31 @@ describe('loadServerConfig', () => {
         MOVIE_LIBRARY_ROOT: libraryRoot,
       }),
     ).toThrow('must be outside');
+  });
+
+  it('enables whole-movie deletion only with an explicit true value', () => {
+    const environment = {
+      REELKEEPER_DATA_DIR: join(tmpdir(), 'reelkeeper-appdata'),
+      MOVIE_LIBRARY_ROOT: join(tmpdir(), 'reelkeeper-movies'),
+    };
+    expect(
+      loadServerConfig({
+        ...environment,
+        REELKEEPER_ENABLE_MOVIE_DELETION: 'true',
+      }).movieDeletionEnabled,
+    ).toBe(true);
+    expect(
+      loadServerConfig({
+        ...environment,
+        REELKEEPER_ENABLE_MOVIE_DELETION: 'false',
+      }).movieDeletionEnabled,
+    ).toBe(false);
+    expect(() =>
+      loadServerConfig({
+        ...environment,
+        REELKEEPER_ENABLE_MOVIE_DELETION: 'yes',
+      }),
+    ).toThrow('REELKEEPER_ENABLE_MOVIE_DELETION');
   });
 
   it('configures watcher timing and rejects invalid intervals', () => {

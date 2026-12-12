@@ -85,6 +85,7 @@ const mockApi = (
   series: ApiLibrarySeries[] = [],
   initialItem: ApiInboxItem = inboxItem,
   settingsOverride: Partial<ApiSettingsResponse> = {},
+  movieDeletionEnabled = false,
 ): ReturnType<typeof vi.fn> => {
   let companionPaths = [...libraryFolder.companions];
   let movieDeleted = false;
@@ -147,6 +148,7 @@ const mockApi = (
             : [{ ...libraryFolder, companions: companionPaths }],
           looseFiles: [],
           series,
+          movieDeletionEnabled,
         });
       }
       if (url === '/api/library/companions/delete' && init?.method === 'POST') {
@@ -678,8 +680,26 @@ describe('App', () => {
     );
   });
 
-  it('removes the movie folder from the detail header', async () => {
-    const fetchMock = mockApi();
+  it('hides whole-movie deletion when disabled', async () => {
+    mockApi();
+    render(<App />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Libreria' }));
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Apri Amber Coast (2004)' }),
+    );
+    expect(
+      screen.queryByRole('button', { name: 'Elimina' }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole('button', {
+        name: 'Elimina file Amber Coast (2004)/Amber.Coast.2004.nfo',
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it('removes the movie folder from the detail header when enabled', async () => {
+    const fetchMock = mockApi(inboxItem, [], [], inboxItem, {}, true);
     render(<App />);
 
     fireEvent.click(await screen.findByRole('button', { name: 'Libreria' }));

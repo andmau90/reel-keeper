@@ -239,9 +239,44 @@ describe('inbox API and SSE', () => {
       libraryRoot,
       dataDirectory,
     );
-    const server = createServer({ database, libraryRoot, operationExecutor });
+    const disabledServer = createServer({
+      database,
+      libraryRoot,
+      operationExecutor,
+    });
+    const server = createServer({
+      database,
+      libraryRoot,
+      operationExecutor,
+      movieDeletionEnabled: true,
+    });
 
     try {
+      const disabledLibrary = await disabledServer.inject({
+        method: 'GET',
+        url: '/api/library',
+      });
+      expect(disabledLibrary.json().movieDeletionEnabled).toBe(false);
+      const rejected = await disabledServer.inject({
+        method: 'POST',
+        url: '/api/library/movie/delete',
+        payload: { videoPath, approved: true },
+      });
+      expect(rejected.statusCode).toBe(403);
+      await expect(
+        readFile(join(folderAbsolutePath, 'poster.jpg'), 'utf8'),
+      ).resolves.toBe('poster');
+      const enabledLibrary = await server.inject({
+        method: 'GET',
+        url: '/api/library',
+      });
+      expect(enabledLibrary.json().movieDeletionEnabled).toBe(true);
+      const unapproved = await server.inject({
+        method: 'POST',
+        url: '/api/library/movie/delete',
+        payload: { videoPath, approved: false },
+      });
+      expect(unapproved.statusCode).toBe(400);
       const deleted = await server.inject({
         method: 'POST',
         url: '/api/library/movie/delete',
@@ -268,6 +303,7 @@ describe('inbox API and SSE', () => {
         readFile(join(folderAbsolutePath, 'poster.jpg'), 'utf8'),
       ).resolves.toBe('poster');
     } finally {
+      await disabledServer.close();
       await server.close();
       database.close();
       await rm(temporaryDirectory, { recursive: true, force: true });

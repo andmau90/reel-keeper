@@ -43,6 +43,7 @@ export const App = () => {
   const [folders, setFolders] = useState<ApiLibraryFolder[]>([]);
   const [looseFiles, setLooseFiles] = useState<ApiLibraryLooseFile[]>([]);
   const [series, setSeries] = useState<ApiLibrarySeries[]>([]);
+  const [movieDeletionEnabled, setMovieDeletionEnabled] = useState(false);
   const [serverSettings, setServerSettings] =
     useState<ApiSettingsResponse | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -110,6 +111,7 @@ export const App = () => {
         setFolders(library.folders);
         setLooseFiles(library.looseFiles);
         setSeries(library.series);
+        setMovieDeletionEnabled(library.movieDeletionEnabled);
       })
       .catch((requestError: unknown) => {
         if (active) setError(errorMessage(requestError));
@@ -137,6 +139,7 @@ export const App = () => {
       setFolders(library.folders);
       setLooseFiles(library.looseFiles);
       setSeries(library.series);
+      setMovieDeletionEnabled(library.movieDeletionEnabled);
       setError(null);
     } catch (requestError) {
       setError(errorMessage(requestError));
@@ -176,6 +179,7 @@ export const App = () => {
       setFolders(library.folders);
       setLooseFiles(library.looseFiles);
       setSeries(library.series);
+      setMovieDeletionEnabled(library.movieDeletionEnabled);
     } catch (requestError) {
       setError(errorMessage(requestError));
     } finally {
@@ -187,6 +191,7 @@ export const App = () => {
     if (
       !selectedItem?.videoPath ||
       selectedItem.mediaType !== 'movie' ||
+      !movieDeletionEnabled ||
       isDeletingCompanions ||
       !(await confirmation.confirm(
         'Eliminare il film e tutto il contenuto della sua cartella? I file saranno spostati nel cestino recuperabile e potrai ripristinarli dalla Cronologia.',
@@ -215,6 +220,7 @@ export const App = () => {
       setFolders(library.folders);
       setLooseFiles(library.looseFiles);
       setSeries(library.series);
+      setMovieDeletionEnabled(library.movieDeletionEnabled);
       navigate('/library/film');
     } catch (requestError) {
       setError(errorMessage(requestError));
@@ -256,6 +262,7 @@ export const App = () => {
           setFolders(library.folders);
           setLooseFiles(library.looseFiles);
           setSeries(library.series);
+          setMovieDeletionEnabled(library.movieDeletionEnabled);
         })
         .catch((requestError: unknown) => {
           if (active) setError(errorMessage(requestError));
@@ -312,6 +319,7 @@ export const App = () => {
         setFolders(library.folders);
         setLooseFiles(library.looseFiles);
         setSeries(library.series);
+        setMovieDeletionEnabled(library.movieDeletionEnabled);
       });
       setError(null);
       navigate(
@@ -421,6 +429,7 @@ export const App = () => {
               onDeleteFiles={(paths) => void deleteCompanions(paths)}
               onDeleteMovie={() => void deleteMovie()}
               isDeletingMovie={isDeletingCompanions}
+              movieDeletionEnabled={movieDeletionEnabled}
               onAccept={(tmdbId) =>
                 selectedItem && void acceptCandidate(selectedItem, tmdbId)
               }

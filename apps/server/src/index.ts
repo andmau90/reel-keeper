@@ -65,6 +65,8 @@ import { SettingsError, type ServerSettings } from './settings.js';
  * Dependencies used by the API and its server lifecycle.
  */
 export interface ServerOptions {
+  /** Enables the approval-gated whole-movie removal endpoint. */
+  movieDeletionEnabled?: boolean;
   /** Gracefully stops this process; the supervisor starts its replacement. */
   restart?: () => Promise<void>;
   /** Restart-only server settings with credential-redacted responses. */
@@ -473,7 +475,12 @@ export function createServer(options: ServerOptions = {}) {
       options.database,
       scan,
     );
-    return ApiLibraryResponseSchema.parse({ folders, looseFiles, series });
+    return ApiLibraryResponseSchema.parse({
+      folders,
+      looseFiles,
+      series,
+      movieDeletionEnabled: options.movieDeletionEnabled === true,
+    });
   });
 
   server.post<{ Body: unknown }>(
@@ -570,6 +577,13 @@ export function createServer(options: ServerOptions = {}) {
   server.post<{ Body: unknown }>(
     '/api/library/movie/delete',
     async (request, reply) => {
+      if (!options.movieDeletionEnabled) {
+        return reply.code(403).send(
+          ApiErrorResponseSchema.parse({
+            error: 'Whole-movie deletion is disabled on this server.',
+          }),
+        );
+      }
       const { libraryRoot, operationExecutor } = options;
       if (!libraryRoot || !operationExecutor) {
         return reply.code(503).send(

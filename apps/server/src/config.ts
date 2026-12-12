@@ -16,6 +16,8 @@ export interface ServerConfig {
   watcherPollIntervalMs: number;
   /** Number of unchanged poll intervals required before processing. */
   watcherStablePolls: number;
+  /** Enables the explicitly approved removal of a whole movie. */
+  movieDeletionEnabled: boolean;
 }
 
 /**
@@ -77,6 +79,16 @@ export function loadServerConfig(
     throw new Error('WATCHER_POLL_INTERVAL_SECONDS is too large.');
   }
 
+  const movieDeletion = environment.REELKEEPER_ENABLE_MOVIE_DELETION?.trim();
+  if (
+    movieDeletion !== undefined &&
+    movieDeletion !== '' &&
+    movieDeletion !== 'true' &&
+    movieDeletion !== 'false'
+  ) {
+    throw new Error('REELKEEPER_ENABLE_MOVIE_DELETION must be true or false.');
+  }
+
   return {
     dataDirectory: resolvedDataDirectory,
     libraryRoot: resolvedLibraryRoot,
@@ -84,6 +96,7 @@ export function loadServerConfig(
     listenPort,
     watcherPollIntervalMs,
     watcherStablePolls: Math.ceil(stabilitySeconds / pollIntervalSeconds),
+    movieDeletionEnabled: movieDeletion === 'true',
   };
 }
 

@@ -225,6 +225,7 @@ Response shape:
 
 ```json
 {
+  "movieDeletionEnabled": false,
   "folders": [
     {
       "folderPath": "Movie (2024)",
@@ -273,6 +274,16 @@ Response shape:
 
 `posterUrl`, `title`, and `plot` come from local poster and NFO files. They are
 null or absent when the associated file or metadata is unavailable.
+`movieDeletionEnabled` reflects the server's
+`REELKEEPER_ENABLE_MOVIE_DELETION` environment setting.
+
+### `POST /api/library/movie/delete`
+
+Moves a movie folder, or a loose video and its linked files, to reversible
+trash. Requires `{ "videoPath": "...", "approved": true }` and
+`REELKEEPER_ENABLE_MOVIE_DELETION=true`; otherwise the server returns `403`.
+Individual file removal through `/api/library/companions/delete` is independent
+of this setting and also requires explicit approval.
 
 ### `GET /api/library/artwork`
 

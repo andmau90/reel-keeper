@@ -22,6 +22,7 @@ interface DetailPageProps {
   isDeletingFiles: boolean;
   acceptingCandidateId: number | null;
   isDeletingMovie: boolean;
+  movieDeletionEnabled: boolean;
   onBack: () => void;
   onRematch: () => void;
   onDeleteFiles: (paths: string[]) => void;
@@ -54,6 +55,7 @@ export const DetailPage = ({
   isDeletingFiles,
   acceptingCandidateId,
   isDeletingMovie,
+  movieDeletionEnabled,
   onBack,
   onRematch,
   onDeleteFiles,
@@ -117,17 +119,19 @@ export const DetailPage = ({
           >
             {isEditing ? 'Chiudi editor' : 'Modifica metadati'}
           </Button>
-          {item.mediaType === 'movie' && item.videoPath && (
-            <Button
-              variant="danger"
-              isLoading={isDeletingMovie}
-              disabled={isDeletingMovie}
-              onClick={onDeleteMovie}
-              type="button"
-            >
-              {isDeletingMovie ? 'Spostamento…' : 'Elimina'}
-            </Button>
-          )}
+          {movieDeletionEnabled &&
+            item.mediaType === 'movie' &&
+            item.videoPath && (
+              <Button
+                variant="danger"
+                isLoading={isDeletingMovie}
+                disabled={isDeletingMovie}
+                onClick={onDeleteMovie}
+                type="button"
+              >
+                {isDeletingMovie ? 'Spostamento…' : 'Elimina'}
+              </Button>
+            )}
           <Button
             variant="primary"
             isLoading={isRematching}

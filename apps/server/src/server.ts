@@ -94,6 +94,7 @@ async function runServer(): Promise<void> {
       },
     });
     server = createServer({
+      movieDeletionEnabled: config.movieDeletionEnabled,
       restart:
         process.env.REELKEEPER_SUPERVISED === '1' && process.send
           ? () => shutdown(true)

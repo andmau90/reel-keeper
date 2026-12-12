@@ -46,12 +46,13 @@ Required variables:
 
 Optional variables:
 
-| Variable                        | Default     | Purpose              |
-| ------------------------------- | ----------- | -------------------- |
-| `REELKEEPER_HOST`               | `127.0.0.1` | API listener host    |
-| `REELKEEPER_PORT`               | `3000`      | API listener port    |
-| `WATCHER_POLL_INTERVAL_SECONDS` | `5`         | scan interval        |
-| `WATCHER_STABILITY_SECONDS`     | `15`        | required stable time |
+| Variable                           | Default     | Purpose                    |
+| ---------------------------------- | ----------- | -------------------------- |
+| `REELKEEPER_HOST`                  | `127.0.0.1` | API listener host          |
+| `REELKEEPER_PORT`                  | `3000`      | API listener port          |
+| `WATCHER_POLL_INTERVAL_SECONDS`    | `5`         | scan interval              |
+| `WATCHER_STABILITY_SECONDS`        | `15`        | required stable time       |
+| `REELKEEPER_ENABLE_MOVIE_DELETION` | `false`     | enable whole-movie removal |
 
 Example Windows development values:
 
@@ -69,6 +70,17 @@ Use a dedicated local test library. `REELKEEPER_DATA_DIR` must not be inside
 `MOVIE_LIBRARY_ROOT`.
 
 Never commit `.env` or share a real TMDB token.
+
+Whole-movie removal is hidden and its API endpoint is disabled by default.
+Set `REELKEEPER_ENABLE_MOVIE_DELETION=true` and restart the server to enable
+it. The existing confirmation remains required; removal moves the whole movie
+folder (or a loose movie and its linked files) to reversible trash. Removing
+individual files remains available independently of this setting.
+
+If a video is deleted outside ReelKeeper, the next watcher scan marks its
+inbox record as missing and it disappears from the Library when refreshed.
+ReelKeeper does not delete remaining files in the folder or create a history
+entry for that external deletion; its undo cannot restore the video.
 
 ### Preferences saved from the UI
 
