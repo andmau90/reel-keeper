@@ -302,6 +302,7 @@ export const ApiMovieMetadataEditResponseSchema = z.object({
 export const ApiMovieMetadataRefreshRequestSchema = z.object({
   tmdbId: z.number().int().positive(),
   replaceArtwork: z.boolean().optional(),
+  replaceExisting: z.boolean().optional(),
   organize: z.boolean().optional(),
   approved: z.literal(true),
 });

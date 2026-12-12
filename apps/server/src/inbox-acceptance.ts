@@ -1,4 +1,5 @@
 import { lstat } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
 import { ApiMovieMetadataRefreshResponseSchema } from '@reelkeeper/shared';
 import {
@@ -49,6 +50,12 @@ interface AcceptanceRequest {
   approved: true;
   organize?: boolean;
   replaceArtwork?: boolean;
+  replaceExisting?: boolean;
+}
+
+/** Tracks a trash batch created to free the destination, for rollback. */
+interface ReplacementState {
+  batchId: string | null;
 }
 
 /**
@@ -64,6 +71,7 @@ export async function acceptInboxCandidate(
   item: InboxItem,
   request: AcceptanceRequest,
 ) {
+  const replacement: ReplacementState = { batchId: null };
   const accept = async () => {
     const current = getInboxItem(options.database, item.id);
     if (!current?.videoPath || current.status === 'missing')
@@ -80,17 +88,138 @@ export async function acceptInboxCandidate(
           'The episode changed; wait for it to stabilize before acceptance.',
         );
     }
-    return acceptInboxCandidateUnlocked(options, current, request);
+    try {
+      return await acceptInboxCandidateUnlocked(
+        options,
+        current,
+        request,
+        replacement,
+      );
+    } catch (error) {
+      if (replacement.batchId && options.operationExecutor) {
+        try {
+          await options.operationExecutor.undoBatch(replacement.batchId);
+        } catch (undoError) {
+          throw new AggregateError(
+            [error, undoError],
+            'Acceptance failed and the replaced movie could not be restored from the trash.',
+            { cause: undoError },
+          );
+        }
+      }
+      throw error;
+    }
   };
   return options.inboxEvents
     ? options.inboxEvents.withLibraryLock(accept)
     : accept();
 }
 
+/**
+ * Moves the existing movie folder that occupies the destination to the
+ * reversible trash. Refuses folders that are not plain directories, that
+ * contain the item itself, or that hold TV episodes.
+ */
+async function trashExistingDestination(
+  options: AcceptanceOptions & {
+    operationExecutor: NonNullable<AcceptanceOptions['operationExecutor']>;
+  },
+  item: InboxItem,
+  folderName: string,
+  replacement: ReplacementState,
+): Promise<void> {
+  const { libraryRoot, database, operationExecutor: executor } = options;
+  if (item.videoPath?.startsWith(`${folderName}/`)) {
+    throw new MoviePlacementReviewError(
+      'Impossibile sostituire: il video si trova già nella cartella di destinazione.',
+    );
+  }
+  const info = await lstat(
+    await resolveSafeLibraryPath(libraryRoot, folderName),
+  ).catch(() => null);
+  if (!info?.isDirectory() || info.isSymbolicLink()) {
+    throw new MoviePlacementReviewError(
+      'Impossibile sostituire: la destinazione non è una normale cartella di film.',
+    );
+  }
+  const scan = await scanLibrary(libraryRoot);
+  const holdsEpisodes = scan.entries.some(
+    (entry) =>
+      entry.kind === 'existing_folder' &&
+      (entry.folderPath === folderName ||
+        entry.folderPath.startsWith(`${folderName}/`)) &&
+      entry.videoPaths.some((path) => parseEpisodeFilename(path)),
+  );
+  if (holdsEpisodes) {
+    throw new MoviePlacementReviewError(
+      'Impossibile sostituire: la destinazione contiene episodi di una serie.',
+    );
+  }
+  const trashRoot = '.reelkeeper-trash';
+  const trashPath = `${trashRoot}/${randomUUID()}`;
+  const operations: MovieMovePlan['operations'] = [];
+  if (!scan.existingPaths.includes(trashRoot)) {
+    operations.push({ type: 'mkdir', to: trashRoot });
+  }
+  operations.push({ type: 'move', from: folderName, to: trashPath });
+  const result = await executor.executePlan(
+    {
+      status: 'ready',
+      reviewReason: null,
+      requiresApproval: true,
+      operations,
+    },
+    true,
+  );
+  replacement.batchId = result.batchId;
+
+  // The replaced movie's rows follow its files into the trash so the new copy
+  // can take over the unique paths; undoing the trash lets the scanner re-add them.
+  const affected = database
+    .prepare<[string, string, string], { id: string }>(
+      `SELECT id FROM inbox_items
+       WHERE source_path = ? OR substr(source_path, 1, length(?) + 1) = ? || '/'`,
+    )
+    .all(folderName, folderName, folderName);
+  database.transaction(() => {
+    database
+      .prepare(
+        `UPDATE inbox_items
+         SET source_path = ? || substr(source_path, length(?) + 1),
+             video_path = CASE WHEN video_path IS NULL THEN NULL
+                               ELSE ? || substr(video_path, length(?) + 1) END,
+             status = 'missing', updated_at = ?
+         WHERE source_path = ? OR substr(source_path, 1, length(?) + 1) = ? || '/'`,
+      )
+      .run(
+        trashPath,
+        folderName,
+        trashPath,
+        folderName,
+        new Date().toISOString(),
+        folderName,
+        folderName,
+        folderName,
+      );
+    database
+      .prepare(
+        `UPDATE movie_metadata_state
+         SET video_path = ? || substr(video_path, length(?) + 1)
+         WHERE substr(video_path, 1, length(?) + 1) = ? || '/'`,
+      )
+      .run(trashPath, folderName, folderName, folderName);
+  })();
+  for (const { id } of affected) {
+    const row = getInboxItem(database, id);
+    if (row) options.inboxEvents?.publish(row);
+  }
+}
+
 async function acceptInboxCandidateUnlocked(
   options: AcceptanceOptions,
   item: InboxItem,
   request: AcceptanceRequest,
+  replacement: ReplacementState,
 ) {
   if (!item.videoPath || !options.metadataWriter.refresh) {
     throw new Error(
@@ -100,6 +229,11 @@ async function acceptInboxCandidateUnlocked(
   const activity = options.inboxEvents?.beginActivity('saving', item.videoPath);
   try {
     if (parseEpisodeFilename(item.videoPath)) {
+      if (request.replaceExisting) {
+        throw new EpisodeReviewError(
+          'La sostituzione di una copia esistente non è disponibile per gli episodi.',
+        );
+      }
       if (
         !options.metadataWriter.refreshEpisode ||
         !options.operationExecutor
@@ -155,11 +289,28 @@ async function acceptInboxCandidateUnlocked(
       }
     }
     if ((request.organize ?? true) && options.operationExecutor) {
-      const { plan } = await planInboxMovie(
+      const first = await planInboxMovie(
         options.libraryRoot,
         item,
         request.tmdbId,
       );
+      const folderName = first.folderName;
+      let plan = first.plan;
+      if (
+        plan.status === 'review' &&
+        plan.reviewReason === 'destination_exists' &&
+        request.replaceExisting &&
+        folderName
+      ) {
+        await trashExistingDestination(
+          { ...options, operationExecutor: options.operationExecutor },
+          item,
+          folderName,
+          replacement,
+        );
+        plan = (await planInboxMovie(options.libraryRoot, item, request.tmdbId))
+          .plan;
+      }
       if (plan.status === 'review') {
         throw new MoviePlacementReviewError(
           `Impossibile organizzare il film: ${plan.reviewReason}. Nessun file è stato modificato.`,

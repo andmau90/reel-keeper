@@ -811,6 +811,14 @@ export function createServer(options: ServerOptions = {}) {
           }),
         );
       }
+      if (parsed.data.replaceExisting && !options.movieDeletionEnabled) {
+        return reply.code(403).send(
+          ApiErrorResponseSchema.parse({
+            error:
+              'Replacing an existing movie requires REELKEEPER_ENABLE_MOVIE_DELETION=true.',
+          }),
+        );
+      }
       if (
         !options.database ||
         !options.libraryRoot ||

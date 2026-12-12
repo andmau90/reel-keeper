@@ -534,6 +534,60 @@ describe('App', () => {
     },
   );
 
+  it('offers to replace the existing movie and retries with explicit replacement', async () => {
+    const item: ApiInboxItem = { ...inboxItem, mediaType: 'movie' };
+    const fetchMock = mockApi(item, [], [], item, {}, true);
+    const originalFetch = fetchMock.getMockImplementation();
+    if (!originalFetch) throw new Error('Missing fetch mock.');
+    const accepts: unknown[] = [];
+    fetchMock.mockImplementation(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (String(input) === `/api/inbox/${itemId}/accept`) {
+          const body = JSON.parse(String(init?.body)) as {
+            replaceExisting?: boolean;
+          };
+          accepts.push(body);
+          return body.replaceExisting
+            ? jsonResponse(
+                {
+                  batchId: '4b104e2c-8e42-4bc2-8d62-45b1aa12d0c8',
+                  current: movieMetadata,
+                  moveBatchId: null,
+                  moveStatus: 'moved',
+                },
+                200,
+              )
+            : jsonResponse(
+                { error: 'Destinazione occupata', code: 'destination_exists' },
+                409,
+              );
+        }
+        return originalFetch(input, init);
+      },
+    );
+    window.history.replaceState({}, '', `/inbox/${itemId}`);
+    render(<App />);
+    await screen.findByRole('button', { name: 'Accetta' });
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls.some(([url]) => String(url) === '/api/library'),
+      ).toBe(true),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    fireEvent.click(screen.getByRole('button', { name: 'Accetta' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Conferma' }));
+    expect(await screen.findByRole('dialog')).toHaveTextContent(
+      'Sostituirlo con questa copia?',
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Conferma' }));
+    await waitFor(() => expect(accepts).toHaveLength(2));
+    expect(accepts[1]).toMatchObject({ replaceExisting: true, approved: true });
+    expect(fetchMock).not.toHaveBeenCalledWith(
+      '/api/library/companions/delete',
+      expect.anything(),
+    );
+  });
+
   it('allows organizing an already accepted loose video again', async () => {
     const item: ApiInboxItem = {
       ...inboxItem,

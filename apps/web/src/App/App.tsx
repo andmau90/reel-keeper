@@ -291,8 +291,13 @@ export const App = () => {
     }
   };
 
-  const acceptCandidate = async (item: ApiInboxItem, tmdbId: number) => {
+  const acceptCandidate = async (
+    item: ApiInboxItem,
+    tmdbId: number,
+    replaceExisting = false,
+  ): Promise<void> => {
     if (
+      !replaceExisting &&
       !(await confirmation.confirm(
         item.mediaType === 'episode'
           ? 'Accetto questa serie, creo NFO e immagini e organizzo l’episodio nella cartella della stagione?'
@@ -308,7 +313,12 @@ export const App = () => {
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ tmdbId, organize: true, approved: true }),
+          body: JSON.stringify({
+            tmdbId,
+            organize: true,
+            approved: true,
+            ...(replaceExisting ? { replaceExisting: true } : {}),
+          }),
         },
       );
       if (result.moveStatus === 'review') {
@@ -340,6 +350,16 @@ export const App = () => {
         requestError.code === 'destination_exists' &&
         item.videoPath
       ) {
+        if (
+          item.mediaType !== 'episode' &&
+          movieDeletionEnabled &&
+          (await confirmation.confirm(
+            'La destinazione è già occupata da un altro film. Sostituirlo con questa copia? Il film esistente verrà spostato nel cestino recuperabile e la nuova copia prenderà il suo posto. Potrai annullare dalla Cronologia (prima l’organizzazione, poi la rimozione).',
+          ))
+        ) {
+          await acceptCandidate(item, tmdbId, true);
+          return;
+        }
         const videoPath = item.videoPath;
         const stem = videoPath
           .slice(0, videoPath.lastIndexOf('.'))
@@ -394,7 +414,9 @@ export const App = () => {
           }
         } else {
           setError(
-            'Destinazione occupata: nessun file è stato modificato. La sostituzione della copia esistente non è ancora disponibile.',
+            movieDeletionEnabled
+              ? 'Destinazione occupata: nessun file è stato modificato.'
+              : 'Destinazione occupata: nessun file è stato modificato. Per sostituire la copia esistente abilita REELKEEPER_ENABLE_MOVIE_DELETION e riavvia il server.',
           );
         }
         return;

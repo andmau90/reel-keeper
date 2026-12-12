@@ -200,6 +200,7 @@ The request requires explicit approval.
   "tmdbId": 123,
   "replaceArtwork": false,
   "organize": true,
+  "replaceExisting": false,
   "approved": true
 }
 ```
@@ -225,8 +226,20 @@ written. A conflicting or ambiguous destination returns HTTP `409` without
 changing files; clients must display the error rather than treat it as success.
 For a destination collision, the error response additionally contains
 `"code": "destination_exists"`. The interface can offer to move the incoming
-video and its linked files to reversible trash; it does not yet support
-replacing the existing copy.
+video and its linked files to reversible trash, or (movies only, and only when
+`REELKEEPER_ENABLE_MOVIE_DELETION=true`) to replace the existing copy.
+
+#### Replacing an existing movie
+
+Sending `"replaceExisting": true` with `approved: true` moves the movie folder
+occupying the destination to `.reelkeeper-trash` as its own reversible batch
+and then places the new copy. It returns `403` when whole-movie deletion is
+disabled, and `409` when the destination is not a plain folder, contains the
+item itself, or holds TV episodes; it is rejected for episodes. If any later
+step fails, the trashed folder is restored automatically. The replaced movie's
+inbox rows and saved metadata state follow it into the trash path, so undoing
+later requires reverting the new copy's batches first and then the trash batch
+(the scanner re-adds the restored movie).
 
 For TV episodes, the candidate ID identifies a **show**, not an episode.
 TMDB show, season, and episode details are fetched before files change.
