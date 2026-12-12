@@ -298,6 +298,9 @@ Migrations are SQL files in `apps/server/migrations`:
 
 The database opens, records pending migrations, and applies them inside
 transactions. Applied versions are stored in `schema_migrations`.
+The server logs the start, successful application, or failure of each pending
+migration by version. Already applied migrations are not logged again. The
+Synology service writes these messages to its protected application log.
 
 Use the database migration mechanism rather than editing the SQLite file
 manually.

@@ -1,10 +1,44 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { openDatabase } from './connection.js';
+import { applyMigrations, openDatabase } from './connection.js';
 
 describe('openDatabase', () => {
+  it('logs and propagates migration failures without recording a failed migration', async () => {
+    const temporaryDirectory = await mkdtemp(
+      join(tmpdir(), 'reelkeeper-migration-failure-'),
+    );
+    const info = vi.spyOn(console, 'info').mockImplementation(() => undefined);
+    const error = vi
+      .spyOn(console, 'error')
+      .mockImplementation(() => undefined);
+    try {
+      const database = openDatabase(temporaryDirectory);
+      try {
+        database
+          .prepare("DELETE FROM schema_migrations WHERE version = '009'")
+          .run();
+        expect(() => applyMigrations(database)).toThrow();
+        expect(error).toHaveBeenCalledWith('Database migration 009 failed.');
+        expect(
+          database
+            .prepare(
+              "SELECT version FROM schema_migrations WHERE version = '009'",
+            )
+            .get(),
+        ).toBeUndefined();
+      } finally {
+        database.close();
+      }
+    } finally {
+      info.mockRestore();
+      error.mockRestore();
+      await rm(temporaryDirectory, { recursive: true, force: true });
+    }
+  });
+
   it('creates the schema and applies each migration once', async () => {
+    const info = vi.spyOn(console, 'info').mockImplementation(() => undefined);
     const temporaryDirectory = await mkdtemp(
       join(tmpdir(), 'reelkeeper-database-'),
     );
@@ -62,10 +96,14 @@ describe('openDatabase', () => {
             .prepare('SELECT COUNT(*) AS count FROM schema_migrations')
             .get(),
         ).toEqual({ count: 9 });
+        expect(info).toHaveBeenCalledTimes(18);
+        expect(info).toHaveBeenCalledWith('Database migration 009 started.');
+        expect(info).toHaveBeenCalledWith('Database migration 009 applied.');
       } finally {
         secondConnection.close();
       }
     } finally {
+      info.mockRestore();
       await rm(temporaryDirectory, { recursive: true, force: true });
     }
   });

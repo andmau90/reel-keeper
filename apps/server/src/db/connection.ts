@@ -80,7 +80,14 @@ export function applyMigrations(database: SqliteDatabase): void {
         )
         .run(version, new Date().toISOString());
     });
-    apply();
+    console.info(`Database migration ${version} started.`);
+    try {
+      apply();
+    } catch (error) {
+      console.error(`Database migration ${version} failed.`);
+      throw error;
+    }
+    console.info(`Database migration ${version} applied.`);
   }
 }
 
