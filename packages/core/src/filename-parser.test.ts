@@ -92,4 +92,15 @@ describe('parseMovieFilename', () => {
       reviewReason: 'missing_year',
     });
   });
+
+  it.each(['AC3', 'EAC3', 'AAC', 'MP3'])(
+    'does not include the %s audio label in a title without a year',
+    (audio) => {
+      expect(parseMovieFilename(`Amber Coast ${audio}.mkv`)).toMatchObject({
+        title: 'Amber Coast',
+        year: null,
+        reviewReason: 'missing_year',
+      });
+    },
+  );
 });

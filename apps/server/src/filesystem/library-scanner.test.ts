@@ -1,9 +1,79 @@
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { scanLibrary } from './library-scanner.js';
+import { scanLibrary, systemDirectoryNames } from './library-scanner.js';
 
 describe('scanLibrary', () => {
+  it('prunes system directories at every depth but retains occupied paths', async () => {
+    const temporaryDirectory = await mkdtemp(
+      join(tmpdir(), 'reelkeeper-scanner-system-'),
+    );
+    try {
+      await mkdir(join(temporaryDirectory, '@eaDir'), { recursive: true });
+      await mkdir(join(temporaryDirectory, 'Film', '@EADIR'), {
+        recursive: true,
+      });
+      await mkdir(join(temporaryDirectory, '#recycle'), { recursive: true });
+      await writeFile(join(temporaryDirectory, '@eaDir', 'ignored.avi'), '');
+      await writeFile(
+        join(temporaryDirectory, 'Film', '@EADIR', 'ignored.mkv'),
+        '',
+      );
+      await writeFile(join(temporaryDirectory, '#recycle', 'ignored.mp4'), '');
+      await writeFile(join(temporaryDirectory, 'Film', 'Film.mkv'), '');
+      await writeFile(
+        join(temporaryDirectory, 'Film', 'Film-clearlogo.png'),
+        '',
+      );
+
+      const scan = await scanLibrary(temporaryDirectory);
+      expect(scan.entries).toEqual([
+        {
+          kind: 'existing_folder',
+          folderPath: 'Film',
+          videoPaths: ['Film/Film.mkv'],
+          companions: ['Film/Film-clearlogo.png'],
+        },
+      ]);
+      expect(scan.existingPaths).toContain('@eaDir');
+      expect(scan.existingPaths).toContain('Film/@EADIR');
+      expect(scan.existingPaths).not.toContain('@eaDir/ignored.avi');
+    } finally {
+      await rm(temporaryDirectory, { recursive: true, force: true });
+    }
+  });
+
+  it('validates configurable directory basenames and always excludes trash', () => {
+    expect([
+      ...systemDirectoryNames({
+        REELKEEPER_SYSTEM_DIRECTORIES: '@eaDir, #recycle, cache',
+      }),
+    ]).toEqual(['.reelkeeper-trash', '@eadir', '#recycle', 'cache']);
+    expect(() =>
+      systemDirectoryNames({ REELKEEPER_SYSTEM_DIRECTORIES: '../bad' }),
+    ).toThrow('REELKEEPER_SYSTEM_DIRECTORIES');
+  });
+
+  it('uses configured names when scanning', async () => {
+    const temporaryDirectory = await mkdtemp(
+      join(tmpdir(), 'reelkeeper-scanner-custom-'),
+    );
+    vi.stubEnv('REELKEEPER_SYSTEM_DIRECTORIES', '@eaDir,#recycle,cache');
+    try {
+      await mkdir(join(temporaryDirectory, 'Film', 'cache'), {
+        recursive: true,
+      });
+      await writeFile(
+        join(temporaryDirectory, 'Film', 'cache', 'ignored.mkv'),
+        '',
+      );
+      expect((await scanLibrary(temporaryDirectory)).entries).toEqual([]);
+    } finally {
+      vi.unstubAllEnvs();
+      await rm(temporaryDirectory, { recursive: true, force: true });
+    }
+  });
+
   it('scans loose files and arbitrarily nested movie folders', async () => {
     const temporaryDirectory = await mkdtemp(
       join(tmpdir(), 'reelkeeper-scanner-'),

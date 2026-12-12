@@ -32,15 +32,57 @@ describe('planMove', () => {
         {
           type: 'move',
           from: 'Amber.Coast.2004.1080p.mkv',
-          to: 'Amber Coast (2004)/Amber Coast (2004).mkv',
+          to: 'Amber Coast (2004)/Amber Coast (2004) 1080p.mkv',
         },
         {
           type: 'move',
           from: 'Amber.Coast.2004.1080p.en.srt',
-          to: 'Amber Coast (2004)/Amber Coast (2004).en.srt',
+          to: 'Amber Coast (2004)/Amber Coast (2004) 1080p.en.srt',
         },
       ],
     });
+  });
+
+  it('preserves technical labels and filename-linked TMM artwork', () => {
+    const stem = 'Amber.Coast.2004.1080p.AC3';
+    const target = 'Amber Coast (2004)/Amber Coast (2004) 1080p AC3';
+    const suffixes = [
+      '.nfo',
+      '.archos.nfo',
+      '-poster.jpg',
+      '-poster.archos.jpg',
+      '-fanart.jpg',
+      '-thumb.jpg',
+      '-clearlogo.png',
+    ];
+    const plan = planMove({
+      kind: 'loose_file',
+      sourcePath: `${stem}.mkv`,
+      movie: { title: 'Amber Coast', year: 2004 },
+      companions: suffixes.map((suffix) => `${stem}${suffix}`),
+    });
+    expect(plan.status).toBe('ready');
+    for (const suffix of suffixes) {
+      expect(plan.operations).toContainEqual({
+        type: 'move',
+        from: `${stem}${suffix}`,
+        to: `${target}${suffix}`,
+      });
+    }
+  });
+
+  it('does not rename an already matching movie with technical labels', () => {
+    expect(
+      planMove({
+        kind: 'existing_folder',
+        folderPath: 'Amber Coast (2004)',
+        videoPaths: ['Amber Coast (2004)/Amber Coast (2004) 1080p AC3.mkv'],
+        companions: [
+          'Amber Coast (2004)/Amber Coast (2004) 1080p AC3-poster.jpg',
+        ],
+        movie: { title: 'Amber Coast', year: 2004 },
+      }).status,
+    ).toBe('no_op');
   });
 
   it('renames an existing folder before renaming its files', () => {

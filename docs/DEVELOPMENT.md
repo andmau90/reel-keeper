@@ -46,13 +46,22 @@ Required variables:
 
 Optional variables:
 
-| Variable                           | Default     | Purpose                    |
-| ---------------------------------- | ----------- | -------------------------- |
-| `REELKEEPER_HOST`                  | `127.0.0.1` | API listener host          |
-| `REELKEEPER_PORT`                  | `3000`      | API listener port          |
-| `WATCHER_POLL_INTERVAL_SECONDS`    | `5`         | scan interval              |
-| `WATCHER_STABILITY_SECONDS`        | `15`        | required stable time       |
-| `REELKEEPER_ENABLE_MOVIE_DELETION` | `false`     | enable whole-movie removal |
+| Variable                           | Default           | Purpose                                      |
+| ---------------------------------- | ----------------- | -------------------------------------------- |
+| `REELKEEPER_HOST`                  | `127.0.0.1`       | API listener host                            |
+| `REELKEEPER_PORT`                  | `3000`            | API listener port                            |
+| `WATCHER_POLL_INTERVAL_SECONDS`    | `5`               | scan interval                                |
+| `WATCHER_STABILITY_SECONDS`        | `15`              | required stable time                         |
+| `REELKEEPER_SYSTEM_DIRECTORIES`    | `@eaDir,#recycle` | directory basenames excluded from every scan |
+| `REELKEEPER_ENABLE_MOVIE_DELETION` | `false`           | enable whole-movie removal                   |
+
+`REELKEEPER_SYSTEM_DIRECTORIES` is a comma-separated list of directory names,
+not paths or glob patterns. Matching ignores case and prunes each matching
+directory at any depth. Set the complete list to include additional names,
+for example `REELKEEPER_SYSTEM_DIRECTORIES="@eaDir,#recycle,cache"`;
+`.reelkeeper-trash` is always excluded regardless of this setting. Restart
+the server after changing the environment. Previously indexed entries in
+newly excluded directories become missing on the next watcher scan.
 
 Example Windows development values:
 
@@ -284,6 +293,7 @@ Migrations are SQL files in `apps/server/migrations`:
 006_move_history.sql
 007_tv_series.sql
 008_organized_inbox_items.sql
+009_readiness_controls.sql
 ```
 
 The database opens, records pending migrations, and applies them inside

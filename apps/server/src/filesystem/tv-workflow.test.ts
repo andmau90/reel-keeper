@@ -168,6 +168,10 @@ describe('TV series workflow', () => {
         'subtitle',
       );
       await writeFile(
+        join(f.root, 'Incoming', 'Quiet.Signal.S01E01-clearlogo.png'),
+        'logo',
+      );
+      await writeFile(
         join(f.root, 'Incoming', 'Quiet.Signal.S01E02.mkv'),
         'second video',
       );
@@ -191,6 +195,12 @@ describe('TV series workflow', () => {
           'utf8',
         ),
       ).toBe('subtitle');
+      expect(
+        await readFile(
+          join(f.root, firstPath.replace('.mkv', '-clearlogo.png')),
+          'utf8',
+        ),
+      ).toBe('logo');
       const nfo = await readFile(
         join(f.root, firstPath.replace('.mkv', '.nfo')),
         'utf8',

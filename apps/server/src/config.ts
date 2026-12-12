@@ -1,4 +1,5 @@
 import { isAbsolute, relative, resolve, sep } from 'node:path';
+import { systemDirectoryNames } from './filesystem/library-scanner.js';
 
 /**
  * Contains the required runtime paths for the server.
@@ -30,6 +31,7 @@ export interface ServerConfig {
 export function loadServerConfig(
   environment: NodeJS.ProcessEnv = process.env,
 ): ServerConfig {
+  systemDirectoryNames(environment);
   const dataDirectory = environment.REELKEEPER_DATA_DIR?.trim();
   const libraryRoot = environment.MOVIE_LIBRARY_ROOT?.trim();
 

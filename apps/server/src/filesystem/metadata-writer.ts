@@ -1,4 +1,4 @@
-import { lstat, readFile, realpath } from 'node:fs/promises';
+import { lstat, readFile, readdir, realpath } from 'node:fs/promises';
 import { extname, resolve } from 'node:path';
 import {
   parseEpisodeFilename,
@@ -29,11 +29,6 @@ import type {
   MetadataFileWrite,
 } from './operation-executor.js';
 import { OperationExecutor } from './operation-executor.js';
-
-const ARTWORK_NAMES = {
-  poster: 'poster.jpg',
-  fanart: 'fanart.jpg',
-} as const;
 
 export class EpisodeReviewError extends Error {
   override name = 'EpisodeReviewError';
@@ -163,10 +158,20 @@ export class MovieMetadataWriter {
     }> = [{ type: 'write_nfo', path: nfoPath, content: nfo }];
 
     const replaceArtwork = request.replaceArtwork ?? false;
+    const filenames = await readdir(folderPath);
     if (details.posterPath) {
-      const posterName = folder
-        ? ARTWORK_NAMES.poster
-        : `${videoStem(videoName)}-poster.jpg`;
+      const posterName = await selectMovieArtwork(
+        folderPath,
+        folder,
+        filenames,
+        videoStem(videoName),
+        'poster',
+      );
+      if (replaceArtwork && !/\.jpe?g$/i.test(posterName)) {
+        throw new Error(
+          `Cannot replace non-JPEG artwork with TMDB JPEG: ${posterName}`,
+        );
+      }
       const path = folder ? `${folder}/${posterName}` : posterName;
       if (
         replaceArtwork ||
@@ -180,9 +185,18 @@ export class MovieMetadataWriter {
       }
     }
     if (details.backdropPath) {
-      const fanartName = folder
-        ? ARTWORK_NAMES.fanart
-        : `${videoStem(videoName)}-fanart.jpg`;
+      const fanartName = await selectMovieArtwork(
+        folderPath,
+        folder,
+        filenames,
+        videoStem(videoName),
+        'fanart',
+      );
+      if (replaceArtwork && !/\.jpe?g$/i.test(fanartName)) {
+        throw new Error(
+          `Cannot replace non-JPEG artwork with TMDB JPEG: ${fanartName}`,
+        );
+      }
       const path = folder ? `${folder}/${fanartName}` : fanartName;
       if (
         replaceArtwork ||
@@ -273,7 +287,7 @@ export class MovieMetadataWriter {
     ].filter(
       (path) =>
         path.toLowerCase().startsWith(sourceStem.toLowerCase()) &&
-        /^(?:\.|-(?:thumb|poster|fanart)\.)/i.test(
+        /^(?:\.|-(?:thumb|poster|fanart|clearlogo)\.)/i.test(
           path.slice(sourceStem.length),
         ),
     );
@@ -676,6 +690,33 @@ export class MovieMetadataWriter {
     });
     persist();
   }
+}
+
+async function selectMovieArtwork(
+  folderPath: string,
+  folder: string,
+  filenames: string[],
+  stem: string,
+  kind: 'poster' | 'fanart',
+): Promise<string> {
+  const bases = [`${stem}-${kind}`, ...(folder ? [kind] : [])];
+  for (const base of bases) {
+    for (const extension of ['jpg', 'jpeg', 'png', 'webp']) {
+      const name = filenames.find(
+        (candidate) =>
+          candidate.toLocaleLowerCase('en-US') ===
+          `${base}.${extension}`.toLocaleLowerCase('en-US'),
+      );
+      if (name) {
+        await fileExists(
+          resolve(folderPath, name),
+          folder ? `${folder}/${name}` : name,
+        );
+        return name;
+      }
+    }
+  }
+  return `${stem}-${kind}.jpg`;
 }
 
 function parseVideoPath(videoPath: string): {

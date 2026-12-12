@@ -83,7 +83,7 @@ export function planEpisodeMove(input: {
   for (const companion of input.companions) {
     if (
       !companion.toLowerCase().startsWith(sourceStem.toLowerCase()) ||
-      !/^(?:\.|-(?:thumb|poster|fanart)\.)/i.test(
+      !/^(?:\.|-(?:thumb|poster|fanart|clearlogo)\.)/i.test(
         companion.slice(sourceStem.length),
       )
     ) {

@@ -9,7 +9,11 @@ export type {
   ScoredMovieCandidate,
   YearMatch,
 } from './match-scoring.js';
-export { formatMovieFolderName, planMove } from './move-planner.js';
+export {
+  formatMovieFolderName,
+  formatMovieVideoName,
+  planMove,
+} from './move-planner.js';
 export type {
   MovieMovePlan,
   MovePlanReviewReason,

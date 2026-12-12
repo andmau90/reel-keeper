@@ -26,6 +26,7 @@ describe('openDatabase', () => {
           { version: '006' },
           { version: '007' },
           { version: '008' },
+          { version: '009' },
         ]);
         expect(
           firstConnection
@@ -41,6 +42,15 @@ describe('openDatabase', () => {
             )
             .get(),
         ).toEqual({ name: 'movie_metadata_state' });
+        for (const name of ['media_overrides', 'recognition_jobs']) {
+          expect(
+            firstConnection
+              .prepare(
+                "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?",
+              )
+              .get(name),
+          ).toEqual({ name });
+        }
       } finally {
         firstConnection.close();
       }
@@ -51,7 +61,7 @@ describe('openDatabase', () => {
           secondConnection
             .prepare('SELECT COUNT(*) AS count FROM schema_migrations')
             .get(),
-        ).toEqual({ count: 8 });
+        ).toEqual({ count: 9 });
       } finally {
         secondConnection.close();
       }

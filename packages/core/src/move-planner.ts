@@ -129,6 +129,26 @@ export function formatMovieFolderName(
   return safeTitle ? `${safeTitle} (${year})` : null;
 }
 
+/**
+ * Preserves explicit resolution and audio labels from the original filename.
+ */
+export function formatMovieVideoName(
+  folderName: string,
+  sourceName: string,
+): string {
+  const stem = removeExtension(basename(sourceName));
+  const resolution = stem.match(
+    /(?:^|[\s._()[\]-])(480p|576p|720p|1080p|1440p|2160p|4320p|4k|8k)(?=$|[\s._()[\]-])/i,
+  )?.[1];
+  const audio = stem.match(
+    /(?:^|[\s._()[\]-])(eac3|ac3|aac|mp3|dts)(?=$|[\s._()[\]-])/i,
+  )?.[1];
+  const labels = [resolution?.toLowerCase(), audio?.toUpperCase()].filter(
+    (label): label is string => Boolean(label),
+  );
+  return `${folderName}${labels.length ? ` ${labels.join(' ')}` : ''}${getExtension(sourceName)}`;
+}
+
 function planLooseFile(
   sourcePath: string,
   companions: string[],
@@ -137,8 +157,8 @@ function planLooseFile(
 ): MovieMovePlan {
   const sourceName = basename(sourcePath);
   const sourceStem = removeExtension(sourceName);
-  const extension = getExtension(sourceName);
-  const videoName = `${folderName}${extension}`;
+  const videoName = formatMovieVideoName(folderName, sourceName);
+  const targetStem = removeExtension(videoName);
   const targetFolder = folderName;
   const targetVideoPath = `${targetFolder}/${videoName}`;
   const operations: PlannedFileOperation[] = [
@@ -151,7 +171,7 @@ function planLooseFile(
     sourcePath,
     sourceStem,
     targetFolder,
-    folderName,
+    targetStem,
   );
   if (!companionTargets) {
     return reviewPlan('unmatched_companion');
@@ -187,8 +207,8 @@ function planExistingFolder(
 
   const videoName = folderSegments[1] ?? '';
   const sourceStem = removeExtension(videoName);
-  const extension = getExtension(videoName);
-  const targetVideoName = `${targetFolder}${extension}`;
+  const targetVideoName = formatMovieVideoName(targetFolder, videoName);
+  const targetStem = removeExtension(targetVideoName);
   const folderMoves = folderPath !== targetFolder;
   const operations: PlannedFileOperation[] = [];
 
@@ -224,7 +244,7 @@ function planExistingFolder(
     videoPath,
     sourceStem,
     targetFolder,
-    targetFolder,
+    targetStem,
   );
   if (!companionTargets) {
     return reviewPlan('unmatched_companion');
@@ -272,7 +292,7 @@ function planCompanionTargets(
 ): Array<{ from: string; to: string }> | null {
   const videoDirectory = parentPath(videoPath);
   const videoStemLower = videoStem.toLocaleLowerCase('en-US');
-  const targetBase = removeExtension(targetVideoBase);
+  const targetBase = targetVideoBase;
   const result: Array<{ from: string; to: string }> = [];
 
   for (const companion of companions) {
@@ -282,28 +302,10 @@ function planCompanionTargets(
 
     const companionName = basename(companion);
     const companionLower = companionName.toLocaleLowerCase('en-US');
-    const looseArtworkMatch = companionLower.match(
-      /^(.+)-(poster|fanart)\.(jpe?g|png|webp)$/i,
-    );
-    if (
-      looseArtworkMatch &&
-      looseArtworkMatch[1]?.toLocaleLowerCase('en-US') === videoStemLower
-    ) {
-      const artworkName =
-        looseArtworkMatch[2]?.toLocaleLowerCase('en-US') === 'poster'
-          ? `poster.${looseArtworkMatch[3]?.toLowerCase() ?? 'jpg'}`
-          : `fanart.${looseArtworkMatch[3]?.toLowerCase() ?? 'jpg'}`;
-      result.push({
-        from: companion,
-        to: `${targetFolder}/${artworkName}`,
-      });
-      continue;
-    }
     const suffix = companionName.slice(videoStem.length);
     if (
       !companionLower.startsWith(videoStemLower) ||
-      suffix[0] !== '.' ||
-      suffix.length < 2
+      !/^(?:\..+|-(?:thumb|poster|fanart|clearlogo)\..+)$/i.test(suffix)
     ) {
       return null;
     }

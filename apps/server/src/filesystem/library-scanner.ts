@@ -17,6 +17,33 @@ const VIDEO_EXTENSIONS = new Set([
   '.3gp',
 ]);
 
+const DEFAULT_SYSTEM_DIRECTORIES = ['@eaDir', '#recycle'];
+
+/** Returns directory basenames excluded from all library scans. */
+export function systemDirectoryNames(
+  environment: NodeJS.ProcessEnv = process.env,
+): Set<string> {
+  const configured = environment.REELKEEPER_SYSTEM_DIRECTORIES;
+  const names =
+    configured === undefined
+      ? DEFAULT_SYSTEM_DIRECTORIES
+      : configured.split(',').map((name) => name.trim());
+  if (
+    names.some(
+      (name) => !name || name === '.' || name === '..' || /[\\/\0]/.test(name),
+    )
+  ) {
+    throw new Error(
+      'REELKEEPER_SYSTEM_DIRECTORIES must contain comma-separated directory names.',
+    );
+  }
+  return new Set(
+    ['.reelkeeper-trash', ...names].map((name) =>
+      name.toLocaleLowerCase('en-US'),
+    ),
+  );
+}
+
 /**
  * Describes a loose video file and its filename-linked companions.
  */
@@ -74,6 +101,7 @@ export async function scanLibrary(
 
   const rootEntries = await readdir(root, { withFileTypes: true });
   rootEntries.sort((left, right) => left.name.localeCompare(right.name));
+  const systemDirectories = systemDirectoryNames();
 
   const entries: Array<ScannedLooseFile | ScannedMovieFolder> = [];
   const existingPaths: string[] = [];
@@ -81,7 +109,10 @@ export async function scanLibrary(
   for (const rootEntry of rootEntries) {
     existingPaths.push(rootEntry.name);
 
-    if (rootEntry.name === '.reelkeeper-trash') {
+    if (
+      rootEntry.isDirectory() &&
+      systemDirectories.has(rootEntry.name.toLocaleLowerCase('en-US'))
+    ) {
       continue;
     }
 
@@ -139,7 +170,10 @@ export async function scanLibrary(
       });
     if (depth < 8) {
       for (const entry of folderEntries) {
-        if (entry.isDirectory())
+        if (
+          entry.isDirectory() &&
+          !systemDirectories.has(entry.name.toLocaleLowerCase('en-US'))
+        )
           await scanFolder(`${folderPath}/${entry.name}`, depth + 1);
       }
     }
@@ -191,7 +225,10 @@ function isLinkedCompanion(filename: string, videoFilename: string): boolean {
     (filename.toLocaleLowerCase('en-US').startsWith(`${videoStem}.`) ||
       filename.toLocaleLowerCase('en-US').startsWith(`${videoStem}-thumb.`) ||
       filename.toLocaleLowerCase('en-US').startsWith(`${videoStem}-poster.`) ||
-      filename.toLocaleLowerCase('en-US').startsWith(`${videoStem}-fanart.`)) &&
+      filename.toLocaleLowerCase('en-US').startsWith(`${videoStem}-fanart.`) ||
+      filename
+        .toLocaleLowerCase('en-US')
+        .startsWith(`${videoStem}-clearlogo.`)) &&
     filename.toLocaleLowerCase('en-US') !==
       videoFilename.toLocaleLowerCase('en-US')
   );

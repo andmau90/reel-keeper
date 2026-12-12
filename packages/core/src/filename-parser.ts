@@ -5,7 +5,7 @@ const YEAR_TOKEN =
 const PARENTHESIZED_YEAR =
   /(?:\(|\[)\s*((?:18[89]\d|19\d{2}|20\d{2}))\s*(?:\)|\])/g;
 const RELEASE_METADATA =
-  /\b(?:480p|576p|720p|1080p|1440p|2160p|4320p|4k|8k|blu[\s._-]?ray|web[\s._-]?(?:dl|rip)|hdtv|dvdrip|brrip|bdrip|hdrip|remux|x26[45]|h\.?26[45]|hevc|av1|hdr10?|proper|repack|limited|internal|aac|dts|ddp\d*)\b/i;
+  /\b(?:480p|576p|720p|1080p|1440p|2160p|4320p|4k|8k|blu[\s._-]?ray|web[\s._-]?(?:dl|rip)|hdtv|dvdrip|brrip|bdrip|hdrip|remux|x26[45]|h\.?26[45]|hevc|av1|hdr10?|proper|repack|limited|internal|aac|ac3|eac3|mp3|dts|ddp\d*)\b/i;
 
 /**
  * Explains why a parsed filename should be reviewed before matching.

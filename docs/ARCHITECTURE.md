@@ -162,20 +162,23 @@ token and therefore requires the same protection as other credentials.
 
 ## Library scan model
 
-`scanLibrary()` is intentionally shallow:
+`scanLibrary()` scans recursively to a maximum depth of eight directories:
 
-- only the configured library root and direct children are inspected;
+- system directory names are pruned at every depth, before reading their
+  contents; the defaults are `@eaDir` and `#recycle`, and the reserved
+  `.reelkeeper-trash` is always excluded;
 - supported video extensions include MKV, MP4, AVI, MOV, WMV, M4V, MPG, MPEG,
   TS, M2TS, WEBM, FLV, OGV, and 3GP;
 - symlinks are not followed;
 - a root loose video becomes a `loose_file` entry;
-- a direct folder containing exactly one or more videos becomes an
+- a folder containing one or more direct video files becomes an
   `existing_folder` entry;
 - folders with no recognized videos are ignored;
 - folders with multiple videos remain valid scan entries but require manual
   review instead of automatic recognition.
 
-Linked companions are selected by filename stem. Folder artwork is recognized
+Linked companions are selected by filename stem, including TinyMediaManager
+poster, fanart, thumb, and clearlogo names. Folder artwork is also recognized
 when named `poster` or `fanart` with JPEG, PNG, or WEBP extensions.
 
 ## Recognition and inbox flow
@@ -183,7 +186,7 @@ when named `poster` or `fanart` with JPEG, PNG, or WEBP extensions.
 The library watcher polls on an interval and processes at most one recognition
 item at a time.
 
-A single movie video in its own direct child folder is treated as already
+A single movie video in its own folder is treated by the watcher as already
 organized: the watcher records its `organized` state without sending it through
 TMDB recognition or showing it in the Inbox. It remains visible in the Library
 with a “Già organizzato” indicator. Manual matching can still be started from
@@ -255,6 +258,10 @@ Accepted TMDB matches can apply the placement plan automatically after NFO,
 poster, and fanart writes. Loose files are moved into a dedicated folder; direct
 folders are renamed only for a safe single-video layout. All movements remain
 approval-gated and reversible through operation history.
+Movie folders use `Title (year)`; video names use that stem plus an explicit
+resolution and audio label if present in the original filename. No video
+probing or codec inference is performed. NFO, poster, fanart and other
+filename-linked companions follow the resulting video stem.
 
 ## Metadata and NFO model
 
@@ -283,8 +290,14 @@ fields.
 Poster and fanart behavior:
 
 - existing artwork is preserved by default;
-- missing artwork can be downloaded;
-- replacing artwork requires explicit replacement approval.
+- missing poster and fanart are downloaded as `<video-stem>-poster.jpg` and
+  `<video-stem>-fanart.jpg`;
+- replacing artwork requires explicit replacement approval and replaces an
+  existing JPEG in place; non-JPEG replacement is rejected.
+
+Existing movie thumb and clearlogo files are preserved as linked companions;
+movie thumb and clearlogo generation is not implemented. TV naming remains
+separate because no TV directory layout was supplied for comparison.
 
 ## Filesystem operation and undo model
 

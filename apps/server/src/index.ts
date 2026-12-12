@@ -55,6 +55,7 @@ import type { OperationExecutor } from './filesystem/operation-executor.js';
 import { readKodiNfo } from './kodi-nfo.js';
 import {
   formatMovieFolderName,
+  formatMovieVideoName,
   planMove,
   parseEpisodeFilename,
 } from '@reelkeeper/core';
@@ -1529,8 +1530,9 @@ async function organizeInboxItem(
   }
 
   const result = await executor.executePlan(plan, true);
-  const extension = item.videoPath ? extname(item.videoPath) : '';
-  const targetVideoPath = `${folderName}/${folderName}${extension}`;
+  if (!item.videoPath)
+    throw new Error('Missing source video for organization.');
+  const targetVideoPath = `${folderName}/${formatMovieVideoName(folderName, item.videoPath)}`;
 
   const previousState = item.videoPath
     ? database

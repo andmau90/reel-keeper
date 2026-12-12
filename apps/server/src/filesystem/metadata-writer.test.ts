@@ -72,7 +72,8 @@ async function createFixture() {
 describe('MovieMetadataWriter', () => {
   it('automatically accepts a high-confidence movie and keeps its organized paths stable', async () => {
     const fixture = await createFixture();
-    const looseName = 'Amber.Coast.2004.mkv';
+    const looseName = 'Amber.Coast.2004.1080p.AC3.mkv';
+    const organizedName = `${folderName} 1080p AC3.mkv`;
     const errors: Error[] = [];
     const inboxEvents = new InboxEventBus();
     const activityListener = vi.fn();
@@ -109,12 +110,16 @@ describe('MovieMetadataWriter', () => {
       // The fixture's original folder would conflict with the intended destination.
       await rm(fixture.folder, { recursive: true });
       await writeFile(join(fixture.libraryRoot, looseName), 'video bytes');
+      await writeFile(
+        join(fixture.libraryRoot, 'Amber.Coast.2004.1080p.AC3-clearlogo.png'),
+        'logo',
+      );
       await watcher.pollOnce();
       await watcher.waitForIdle();
       now += 1000;
       await watcher.pollOnce();
       await watcher.waitForIdle();
-      const target = `${folderName}/${videoName}`;
+      const target = `${folderName}/${organizedName}`;
       const item = listInboxItems(fixture.database)[0]!;
       expect(item).toMatchObject({
         sourcePath: target,
@@ -123,12 +128,20 @@ describe('MovieMetadataWriter', () => {
         acceptedTmdbId: 33,
         status: 'candidates_found',
       });
-      expect(await readFile(join(fixture.folder, videoName), 'utf8')).toBe(
+      expect(await readFile(join(fixture.folder, organizedName), 'utf8')).toBe(
         'video bytes',
       );
-      expect(await readFile(join(fixture.folder, 'poster.jpg'))).toEqual(
-        Buffer.from([0xff, 0xd8, 0xff]),
-      );
+      expect(
+        await readFile(
+          join(fixture.folder, `${folderName} 1080p AC3-poster.jpg`),
+        ),
+      ).toEqual(Buffer.from([0xff, 0xd8, 0xff]));
+      expect(
+        await readFile(
+          join(fixture.folder, `${folderName} 1080p AC3-clearlogo.png`),
+          'utf8',
+        ),
+      ).toBe('logo');
       now += 1000;
       await watcher.pollOnce();
       await watcher.waitForIdle();
@@ -145,6 +158,12 @@ describe('MovieMetadataWriter', () => {
       expect(await readFile(join(fixture.libraryRoot, looseName), 'utf8')).toBe(
         'video bytes',
       );
+      expect(
+        await readFile(
+          join(fixture.libraryRoot, 'Amber.Coast.2004.1080p.AC3-clearlogo.png'),
+          'utf8',
+        ),
+      ).toBe('logo');
       expect(errors).toEqual([]);
       for (const phase of ['analyzing', 'saving', 'organizing']) {
         expect(activityListener).toHaveBeenCalledWith({
@@ -229,12 +248,12 @@ describe('MovieMetadataWriter', () => {
       expect(nfo).toContain(
         '<uniqueid type="tmdb" default="true">33</uniqueid>',
       );
-      expect(await readFile(join(fixture.folder, 'poster.jpg'))).toEqual(
-        Buffer.from([0xff, 0xd8, 0xff]),
-      );
-      expect(await readFile(join(fixture.folder, 'fanart.jpg'))).toEqual(
-        Buffer.from([0xff, 0xd8, 0xff]),
-      );
+      expect(
+        await readFile(join(fixture.folder, `${folderName}-poster.jpg`)),
+      ).toEqual(Buffer.from([0xff, 0xd8, 0xff]));
+      expect(
+        await readFile(join(fixture.folder, `${folderName}-fanart.jpg`)),
+      ).toEqual(Buffer.from([0xff, 0xd8, 0xff]));
       expect(
         fixture.requests.filter((url) => url.includes('image.tmdb.org')),
       ).toHaveLength(2);
@@ -244,7 +263,7 @@ describe('MovieMetadataWriter', () => {
         readFile(join(fixture.folder, `${folderName}.nfo`)),
       ).rejects.toThrow();
       await expect(
-        readFile(join(fixture.folder, 'poster.jpg')),
+        readFile(join(fixture.folder, `${folderName}-poster.jpg`)),
       ).rejects.toThrow();
       expect(
         fixture.database
@@ -322,8 +341,65 @@ describe('MovieMetadataWriter', () => {
         'existing poster',
       );
       await expect(
-        readFile(join(fixture.folder, 'fanart.jpg')),
+        readFile(join(fixture.folder, `${folderName}-fanart.jpg`)),
       ).rejects.toThrow();
+    } finally {
+      fixture.database.close();
+      await rm(fixture.temporaryDirectory, { recursive: true, force: true });
+    }
+  });
+
+  it('preserves TMM artwork without creating duplicates and replaces it in place only on request', async () => {
+    const fixture = await createFixture();
+    const poster = `${folderName}-poster.jpg`;
+    const fanart = `${folderName}-fanart.jpg`;
+    try {
+      await writeFile(join(fixture.folder, poster), 'original poster');
+      await writeFile(join(fixture.folder, fanart), 'original fanart');
+      const request = { tmdbId: 33, videoPath: `${folderName}/${videoName}` };
+      const batch = await fixture.writer.refresh(request, true);
+      expect(batch.operations).toHaveLength(1);
+      expect(await readFile(join(fixture.folder, poster), 'utf8')).toBe(
+        'original poster',
+      );
+      await expect(
+        readFile(join(fixture.folder, 'poster.jpg')),
+      ).rejects.toThrow();
+      const replace = await fixture.writer.refresh(
+        { ...request, replaceArtwork: true },
+        true,
+      );
+      expect(await readFile(join(fixture.folder, poster))).toEqual(
+        Buffer.from([0xff, 0xd8, 0xff]),
+      );
+      await fixture.executor.undoBatch(replace.batchId);
+      expect(await readFile(join(fixture.folder, poster), 'utf8')).toBe(
+        'original poster',
+      );
+    } finally {
+      fixture.database.close();
+      await rm(fixture.temporaryDirectory, { recursive: true, force: true });
+    }
+  });
+
+  it('refuses to replace PNG artwork with JPEG bytes', async () => {
+    const fixture = await createFixture();
+    const poster = `${folderName}-poster.png`;
+    try {
+      await writeFile(join(fixture.folder, poster), 'original poster');
+      await expect(
+        fixture.writer.refresh(
+          {
+            tmdbId: 33,
+            videoPath: `${folderName}/${videoName}`,
+            replaceArtwork: true,
+          },
+          true,
+        ),
+      ).rejects.toThrow('Cannot replace non-JPEG artwork');
+      expect(await readFile(join(fixture.folder, poster), 'utf8')).toBe(
+        'original poster',
+      );
     } finally {
       fixture.database.close();
       await rm(fixture.temporaryDirectory, { recursive: true, force: true });
