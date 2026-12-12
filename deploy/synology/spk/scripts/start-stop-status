@@ -1,0 +1,90 @@
+#!/bin/sh
+set -eu
+
+TARGET=${SYNOPKG_PKGDEST:-/var/packages/ReelKeeper/target}
+VAR=${SYNOPKG_PKGVAR:-/var/packages/ReelKeeper/var}
+ENV_FILE="$VAR/reelkeeper.env"
+NODE=/var/packages/Node.js_v22/target/usr/local/bin/node
+PID="$VAR/reelkeeper.pid"
+LOG="$VAR/logs/reelkeeper.log"
+
+is_running() {
+  case "$1" in ''|*[!0-9]*|0|1) return 1 ;; esac
+  kill -0 "$1" 2>/dev/null || return 1
+  [ -r "/proc/$1/cmdline" ] || return 1
+  tr '\000' '\n' <"/proc/$1/cmdline" | grep -Fx "$TARGET/app/launcher.mjs" >/dev/null
+}
+
+start() {
+  if [ ! -r "$ENV_FILE" ]; then
+    echo "Missing private configuration: $ENV_FILE" >&2
+    return 1
+  fi
+  if [ -f "$PID" ] && is_running "$(cat "$PID")"; then
+    echo "ReelKeeper is already running." >&2
+    return 1
+  fi
+  mkdir -p "$VAR/logs" "$VAR/data"
+  umask 077
+  set -a
+  . "$ENV_FILE"
+  set +a
+  case "${REELKEEPER_AUTOSTART:-true}" in
+    true) ;;
+    false)
+      if [ "${SYNOPKG_PKG_STATUS:-}" = "" ]; then
+        echo "ReelKeeper automatic startup is disabled."
+        return 0
+      fi ;;
+    *) echo "REELKEEPER_AUTOSTART must be true or false." >&2; return 1 ;;
+  esac
+  export REELKEEPER_DATA_DIR="$VAR/data"
+  export REELKEEPER_HOST=127.0.0.1
+  export REELKEEPER_PORT=3000
+  export REELKEEPER_SPK_WEB_PORT=3001
+  : "${MOVIE_LIBRARY_ROOT:?Set MOVIE_LIBRARY_ROOT in the private configuration}"
+  : "${TMDB_ACCESS_TOKEN:?Set TMDB_ACCESS_TOKEN in the private configuration}"
+  [ -x "$NODE" ] || { echo "Install the DSM Node.js v22 package." >&2; return 1; }
+  cd "$TARGET/app"
+  "$NODE" "$TARGET/app/launcher.mjs" >>"$LOG" 2>&1 &
+  pid=$!
+  echo "$pid" >"$PID"
+  sleep 3
+  if ! kill -0 "$pid" 2>/dev/null; then
+    rm -f "$PID"
+    echo "Startup failed; see $LOG." >&2
+    return 1
+  fi
+}
+
+stop() {
+  [ -f "$PID" ] || return 0
+  pid=$(cat "$PID")
+  case "$pid" in ''|*[!0-9]*|0|1) echo "Invalid PID file." >&2; return 1 ;; esac
+  if is_running "$pid"; then
+    kill -TERM "$pid"
+    count=0
+    while is_running "$pid" && [ "$count" -lt 30 ]; do
+      sleep 1
+      count=$((count + 1))
+    done
+    if is_running "$pid"; then
+      echo "ReelKeeper did not stop; PID retained." >&2
+      return 1
+    fi
+  fi
+  rm -f "$PID"
+}
+
+case "${1:-}" in
+  start) start ;;
+  stop) stop ;;
+  status)
+    if [ -f "$PID" ]; then
+      pid=$(cat "$PID")
+      case "$pid" in ''|*[!0-9]*|0|1) exit 3 ;; esac
+      is_running "$pid" && exit 0
+    fi
+    exit 3 ;;
+  *) exit 2 ;;
+esac

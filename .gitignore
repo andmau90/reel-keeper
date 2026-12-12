@@ -7,5 +7,6 @@ coverage/
 .env.*
 !.env.example
 /videoteca/
+/reelkeeper-*.spk
 **/runtime-settings.json
 **/.runtime-settings-*.tmp

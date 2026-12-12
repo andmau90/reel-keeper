@@ -1,0 +1,18 @@
+#!/bin/sh
+set -eu
+VAR=${SYNOPKG_PKGVAR:-/var/packages/ReelKeeper/var}
+umask 077
+mkdir -p "$VAR" "$VAR/data" "$VAR/logs"
+chmod 700 "$VAR" "$VAR/data" "$VAR/logs"
+if [ ! -e "$VAR/reelkeeper.env" ]; then
+  cat >"$VAR/reelkeeper.env" <<'EOF'
+# Modificare come amministratore. Il servizio non parte finche i valori sono vuoti.
+MOVIE_LIBRARY_ROOT=''
+TMDB_ACCESS_TOKEN=''
+REELKEEPER_AUTOSTART='true'
+WATCHER_POLL_INTERVAL_SECONDS='5'
+WATCHER_STABILITY_SECONDS='15'
+REELKEEPER_SYSTEM_DIRECTORIES='@eaDir,#recycle'
+EOF
+  chmod 600 "$VAR/reelkeeper.env"
+fi

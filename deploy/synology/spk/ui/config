@@ -1,0 +1,11 @@
+{
+  ".url": {
+    "org.reelkeeper.App": {
+      "type": "url",
+      "icon": "images/app_{0}.png",
+      "title": "ReelKeeper",
+      "desc": "Gestione della videoteca",
+      "url": "3rdparty/ReelKeeper/index.html"
+    }
+  }
+}

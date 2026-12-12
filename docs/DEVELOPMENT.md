@@ -323,6 +323,11 @@ Do not treat a successful undo as safe if the API reports
 
 ## Synology deployment
 
+An experimental DSM 7 DS218play SPK builder is documented in
+`deploy/synology/spk/README.md`. It exposes an unauthenticated HTTP application
+on port 3001 and must be restricted to a trusted network. It has not been
+validated on a DSM device.
+
 Build on a compatible workstation:
 
 ```powershell

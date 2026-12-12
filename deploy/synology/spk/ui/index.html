@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="it">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>ReelKeeper</title>
+  </head>
+  <body>
+    <h1>ReelKeeper</h1>
+    <p>
+      L'app non richiede autenticazione. Chiunque raggiunga la sua porta può
+      modificare la videoteca. Limita l'accesso alla rete tramite firewall.
+    </p>
+    <p>
+      <a id="open" target="_blank" rel="noopener"
+        >Apri ReelKeeper sulla porta 3001</a
+      >
+    </p>
+    <p>
+      Avvio, arresto e stato del servizio si gestiscono nel Centro pacchetti
+      DSM. Impostazioni riservate e log sono nella directory privata del
+      pacchetto, non in questa pagina.
+    </p>
+    <script>
+      const url = new URL(location.href);
+      url.protocol = 'http:';
+      url.port = '3001';
+      url.pathname = '/';
+      url.search = '';
+      url.hash = '';
+      document.getElementById('open').href = url.href;
+    </script>
+  </body>
+</html>

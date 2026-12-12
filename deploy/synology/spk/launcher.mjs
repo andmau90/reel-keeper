@@ -1,0 +1,141 @@
+import { spawn } from 'node:child_process';
+import process from 'node:process';
+import console from 'node:console';
+import { createServer, request as httpRequest } from 'node:http';
+import { readFile, realpath, stat } from 'node:fs/promises';
+import { dirname, extname, relative, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = dirname(fileURLToPath(import.meta.url));
+const webRoot = await realpath(resolve(root, 'web'));
+const backendPort = Number(process.env.REELKEEPER_PORT ?? 3000);
+const webPort = Number(process.env.REELKEEPER_SPK_WEB_PORT ?? 3001);
+if (
+  ![backendPort, webPort].every(
+    (port) => Number.isInteger(port) && port > 0 && port <= 65535,
+  ) ||
+  backendPort === webPort
+) {
+  throw new Error('Invalid or conflicting backend and web ports.');
+}
+const types = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.ico': 'image/x-icon',
+  '.woff2': 'font/woff2',
+};
+
+const backend = spawn(
+  process.execPath,
+  [resolve(root, 'apps/server/dist/supervisor.js')],
+  {
+    env: process.env,
+    stdio: 'inherit',
+  },
+);
+
+const server = createServer(async (req, res) => {
+  const rawPath = (req.url ?? '/').split('?')[0];
+  if (rawPath === '/api' || rawPath.startsWith('/api/')) {
+    const proxy = httpRequest(
+      {
+        host: '127.0.0.1',
+        port: backendPort,
+        method: req.method,
+        path: req.url,
+        headers: req.headers,
+      },
+      (upstream) => {
+        res.writeHead(upstream.statusCode ?? 502, upstream.headers);
+        upstream.pipe(res);
+      },
+    );
+    proxy.on('error', (error) => {
+      console.error('Backend proxy error:', error.message);
+      if (!res.headersSent) res.writeHead(502);
+      res.end();
+    });
+    req.on('aborted', () => proxy.destroy());
+    res.on('close', () => proxy.destroy());
+    req.pipe(proxy);
+    return;
+  }
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    res.writeHead(405, { Allow: 'GET, HEAD' }).end();
+    return;
+  }
+  try {
+    const path = decodeURIComponent(rawPath);
+    const segments = path.split('/');
+    if (
+      path.includes('\\') ||
+      segments.some((segment) => segment === '..' || segment.startsWith('.'))
+    ) {
+      res.writeHead(400).end();
+      return;
+    }
+    const requested = extname(path)
+      ? resolve(webRoot, `.${path}`)
+      : resolve(webRoot, 'index.html');
+    const actual = await realpath(requested);
+    const rel = relative(webRoot, actual);
+    if (
+      !rel ||
+      rel === '..' ||
+      rel.startsWith(`..${sep}`) ||
+      !(await stat(actual)).isFile()
+    ) {
+      res.writeHead(404).end();
+      return;
+    }
+    const data = await readFile(actual);
+    res.writeHead(200, {
+      'Content-Type': types[extname(actual)] ?? 'application/octet-stream',
+      'X-Content-Type-Options': 'nosniff',
+    });
+    res.end(req.method === 'HEAD' ? undefined : data);
+  } catch (error) {
+    if (error instanceof URIError || error?.code === 'ENOENT') {
+      res.writeHead(404).end();
+      return;
+    }
+    console.error('Static file error:', error);
+    res.writeHead(500).end();
+  }
+});
+
+let stopping = false;
+function shutdown() {
+  if (stopping) return;
+  stopping = true;
+  server.close();
+  server.closeAllConnections();
+  backend.kill('SIGTERM');
+}
+process.on('SIGTERM', shutdown);
+process.on('SIGINT', shutdown);
+backend.on('error', (error) => {
+  console.error('Unable to start backend:', error);
+  process.exitCode = 1;
+  shutdown();
+});
+backend.on('exit', (code, signal) => {
+  if (!stopping) {
+    console.error(`Backend exited (${code ?? signal}).`);
+    process.exitCode = 1;
+    shutdown();
+  }
+});
+server.on('error', (error) => {
+  console.error('Web server failed:', error);
+  process.exitCode = 1;
+  shutdown();
+});
+server.listen(webPort, '0.0.0.0', () =>
+  console.info(
+    `ReelKeeper web listening on port ${webPort} without authentication.`,
+  ),
+);
