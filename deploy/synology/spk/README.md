@@ -7,10 +7,15 @@ your real media library.
 
 ## Security
 
-The DSM menu entry is visible to administrators by default, but **the app and
-its API have no authentication**. The app listens on HTTP port 3001 on all
-interfaces. Anyone who can reach that port can read and modify the library and
-use its API. DSM application privileges do not protect direct access. Restrict
+The DSM menu entry is visible to administrators by default. The app listens on
+HTTP port 3001 on all interfaces. **Unless `REELKEEPER_ACCESS_PASSWORD` (8 or
+more characters) is set in the private `reelkeeper.env`, the app and its API
+have no authentication**, and the launcher logs a warning at startup. With the
+variable set, every route except the internal health check requires HTTP Basic
+authentication (any user name, that password); the connection is still plain
+HTTP, so use it only on a trusted network. Anyone who can reach an
+unprotected port can read and modify the library and use its API. DSM
+application privileges do not protect direct access. Restrict
 the port to a trusted network with the DSM firewall. The internal API listens
 on loopback port 3000. No HTTPS is provided by this package.
 ReelKeeper enables automatic acceptance for scores strictly greater than 90%

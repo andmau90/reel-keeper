@@ -422,6 +422,7 @@ describe('TV series workflow', () => {
       });
       expect(manual.statusCode).toBe(409);
       expect(manual.json().error).toContain('destination_exists');
+      expect(manual.json().code).toBe('destination_exists');
     } finally {
       await f.close();
     }

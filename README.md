@@ -13,7 +13,8 @@ videos.
 - [HTTP API](docs/API.md): endpoints, payloads, SSE events, and status codes.
 - [Development and operations](docs/DEVELOPMENT.md): local setup, test commands,
   troubleshooting, data layout, backups, and deployment notes.
-  before unattended management of a large mixed movie and TV collection.
+- [Known issues and resolution log](docs/CRITICITA.md): architectural and
+  logic issues with their resolution status.
 
 ## Requirements
 
@@ -141,20 +142,17 @@ is blocked when the database contains items or history. Data directory, host,
 and port are read-only; see [configuration](docs/DEVELOPMENT.md#preferences-saved-from-the-ui)
 for override precedence, credential storage, and recovery.
 
-The server exposes health, inbox, and SSE endpoints and listens on
-`127.0.0.1:3000` by default; `REELKEEPER_HOST` and `REELKEEPER_PORT` can
-override that binding. Read endpoints are `GET /api/health`, `GET /api/inbox`,
-`GET /api/inbox/:id`, and `GET /api/library`. `POST /api/inbox/:id/rematch`
-replaces that item's candidates without moving or renaming files.
-`GET /api/events` streams an initial inbox snapshot and full `inbox.updated`
-events. The web app provides Inbox, Library, and item-detail views, including
+The server listens on `127.0.0.1:3000` by default; a non-loopback
+`REELKEEPER_HOST` requires `REELKEEPER_ALLOW_REMOTE=true` and an
+`REELKEEPER_ACCESS_PASSWORD` (HTTP Basic). See [HTTP API](docs/API.md) for all
+endpoints: health, inbox (list, detail, rematch, override, accept, retry,
+metadata), library (movies, series, artwork, deletions), history and undo,
+settings and restart, and the `GET /api/events` SSE stream. The web app
+provides Inbox, Library, History, Settings, and item-detail views, including
 manual candidate rematching. The item detail supports editing Kodi NFO fields
 and locking manually curated fields against future metadata refreshes. Each
 approved write is backed up and can be reviewed or safely undone from
-Cronologia. The API reads and updates metadata at
-`/api/inbox/:id/metadata`, lists the latest 100 operation batches at
-`GET /api/history`, and requires explicit approval at
-`POST /api/history/:id/undo`.
+Cronologia.
 
 ## NAS data and filesystem safety
 
@@ -164,7 +162,8 @@ outside the movie-library root. Set `MOVIE_LIBRARY_ROOT` to the library path
 when starting the server. Numbered SQL migrations are stored in
 `apps/server/migrations`.
 
-The scanner is non-recursive and ignores symbolic links. The executor accepts
+The scanner is recursive (up to eight directory levels), ignores symbolic
+links, and skips sample clips. The executor accepts
 only explicitly approved plans, records operations before applying them, and
 undoes completed operations in reverse order. File writes use temporary files
 and reversible backups. If undo encounters an occupied path, a modified output,

@@ -28,6 +28,26 @@ describe('recognizeMovieFilename', () => {
     ]);
   });
 
+  it('requires review when the top movie candidates tie above 90', async () => {
+    const provider: MovieSearchProvider = {
+      async searchMovies() {
+        return [
+          { id: 1, title: 'Amber Coast', year: 2004 },
+          { id: 2, title: 'Amber Coast', year: 2004 },
+        ];
+      },
+    };
+
+    const result = await recognizeMovieFilename(
+      'Amber.Coast.2004.mkv',
+      provider,
+    );
+
+    expect(result.status).toBe('needs_review');
+    expect(result.reviewReason).toBe('ambiguous_match');
+    expect(result.candidates).toHaveLength(2);
+  });
+
   it('keeps missing-year results in manual review', async () => {
     const provider: MovieSearchProvider = {
       async searchMovies() {

@@ -26,6 +26,7 @@ describe('loadServerConfig', () => {
       watcherPollIntervalMs: 5000,
       watcherStablePolls: 3,
       movieDeletionEnabled: false,
+      accessPassword: undefined,
     });
 
     expect(() =>
@@ -82,5 +83,36 @@ describe('loadServerConfig', () => {
         WATCHER_POLL_INTERVAL_SECONDS: '0',
       }),
     ).toThrow('WATCHER_POLL_INTERVAL_SECONDS');
+  });
+
+  it('refuses a non-loopback host without explicit remote access and a password', () => {
+    const environment = {
+      REELKEEPER_DATA_DIR: join(tmpdir(), 'reelkeeper-appdata'),
+      MOVIE_LIBRARY_ROOT: join(tmpdir(), 'reelkeeper-movies'),
+      REELKEEPER_HOST: '0.0.0.0',
+    };
+    expect(() => loadServerConfig(environment)).toThrow(
+      'REELKEEPER_ALLOW_REMOTE',
+    );
+    expect(() =>
+      loadServerConfig({ ...environment, REELKEEPER_ALLOW_REMOTE: 'true' }),
+    ).toThrow('REELKEEPER_ACCESS_PASSWORD');
+    expect(
+      loadServerConfig({
+        ...environment,
+        REELKEEPER_ALLOW_REMOTE: 'true',
+        REELKEEPER_ACCESS_PASSWORD: 'long-enough-secret',
+      }),
+    ).toMatchObject({
+      listenHost: '0.0.0.0',
+      accessPassword: 'long-enough-secret',
+    });
+    expect(() =>
+      loadServerConfig({
+        ...environment,
+        REELKEEPER_HOST: '127.0.0.1',
+        REELKEEPER_ACCESS_PASSWORD: 'short',
+      }),
+    ).toThrow('8 or more');
   });
 });

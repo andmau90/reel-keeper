@@ -41,6 +41,7 @@ export interface MovieRecognitionResult {
     | 'multiple_episodes'
     | 'unsupported_episode_numbering'
     | 'ambiguous_series'
+    | 'ambiguous_match'
     | 'invalid_episode'
     | null;
 }
@@ -136,6 +137,16 @@ export async function recognizeMovieFilename(
       candidates,
       status: 'needs_review',
       reviewReason: parsed.reviewReason ?? 'no_candidates',
+    };
+  }
+
+  const topScore = candidates[0]?.score ?? 0;
+  if (topScore > 90 && candidates[1]?.score === topScore) {
+    return {
+      parsed,
+      candidates,
+      status: 'needs_review',
+      reviewReason: 'ambiguous_match',
     };
   }
 

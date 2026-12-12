@@ -54,6 +54,33 @@ describe('scanLibrary', () => {
     ).toThrow('REELKEEPER_SYSTEM_DIRECTORIES');
   });
 
+  it('ignores sample and trailer clips and sample directories', async () => {
+    const temporaryDirectory = await mkdtemp(
+      join(tmpdir(), 'reelkeeper-scanner-extras-'),
+    );
+    try {
+      await mkdir(join(temporaryDirectory, 'Film (2020)', 'Sample'), {
+        recursive: true,
+      });
+      await writeFile(join(temporaryDirectory, 'Film (2020)', 'Film.mkv'), '');
+      await writeFile(
+        join(temporaryDirectory, 'Film (2020)', 'Film.sample.mkv'),
+        '',
+      );
+      await writeFile(
+        join(temporaryDirectory, 'Film (2020)', 'Sample', 'clip.mkv'),
+        '',
+      );
+      await writeFile(join(temporaryDirectory, 'trailer.mp4'), '');
+
+      expect((await scanLibrary(temporaryDirectory)).entries).toMatchObject([
+        { kind: 'existing_folder', videoPaths: ['Film (2020)/Film.mkv'] },
+      ]);
+    } finally {
+      await rm(temporaryDirectory, { recursive: true, force: true });
+    }
+  });
+
   it('uses configured names when scanning', async () => {
     const temporaryDirectory = await mkdtemp(
       join(tmpdir(), 'reelkeeper-scanner-custom-'),

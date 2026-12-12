@@ -1,4 +1,6 @@
 import { spawn } from 'node:child_process';
+import { createHash, timingSafeEqual } from 'node:crypto';
+import { Buffer } from 'node:buffer';
 import process from 'node:process';
 import console from 'node:console';
 import { setTimeout, clearTimeout } from 'node:timers';
@@ -20,6 +22,24 @@ if (
   backendPort === webPort
 ) {
   throw new Error('Invalid or conflicting backend and web ports.');
+}
+const accessPassword = process.env.REELKEEPER_ACCESS_PASSWORD?.trim() ?? '';
+if (accessPassword && accessPassword.length < 8) {
+  throw new Error('REELKEEPER_ACCESS_PASSWORD must have 8 or more characters.');
+}
+const digest = (value) => createHash('sha256').update(value).digest();
+function isAuthorized(header) {
+  const match = /^Basic\s+([A-Za-z0-9+/=]+)$/i.exec(header ?? '');
+  if (!match) return false;
+  const decoded = Buffer.from(match[1], 'base64').toString('utf8');
+  const separator = decoded.indexOf(':');
+  return (
+    separator >= 0 &&
+    timingSafeEqual(
+      digest(decoded.slice(separator + 1)),
+      digest(accessPassword),
+    )
+  );
 }
 const types = {
   '.html': 'text/html; charset=utf-8',
@@ -132,6 +152,12 @@ await startBackend();
 
 const server = createServer(async (req, res) => {
   const rawPath = (req.url ?? '/').split('?')[0];
+  if (accessPassword && !isAuthorized(req.headers.authorization)) {
+    res
+      .writeHead(401, { 'WWW-Authenticate': 'Basic realm="ReelKeeper"' })
+      .end();
+    return;
+  }
   if (rawPath === '/package-admin' || rawPath.startsWith('/package-admin/')) {
     await admin(req, res);
     return;
@@ -220,6 +246,8 @@ server.on('error', (error) => {
 });
 server.listen(webPort, '0.0.0.0', () =>
   console.info(
-    `ReelKeeper web listening on port ${webPort} without authentication.`,
+    accessPassword
+      ? `ReelKeeper web listening on port ${webPort} with password protection.`
+      : `WARNING: ReelKeeper web listening on port ${webPort} without authentication; set REELKEEPER_ACCESS_PASSWORD in reelkeeper.env.`,
   ),
 );

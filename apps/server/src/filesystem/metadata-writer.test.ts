@@ -70,6 +70,71 @@ async function createFixture() {
 }
 
 describe('MovieMetadataWriter', () => {
+  it('does not write metadata when the destination movie folder already exists', async () => {
+    const fixture = await createFixture();
+    const looseName = 'Amber.Coast.2004.mkv';
+    let now = Date.now();
+    const watcher = new LibraryWatcher({
+      database: fixture.database,
+      libraryRoot: fixture.libraryRoot,
+      provider: {
+        searchMovies: async () => [
+          { id: 33, title: 'Amber Coast', year: 2004 },
+        ],
+      },
+      pollIntervalMs: 1000,
+      stablePolls: 1,
+      now: () => now,
+      onError: (error) => {
+        throw error;
+      },
+    });
+    try {
+      await writeFile(join(fixture.libraryRoot, looseName), 'new video');
+      await writeFile(
+        join(fixture.libraryRoot, 'Amber.Coast.2004.it.srt'),
+        'subtitle',
+      );
+      await watcher.pollOnce();
+      await watcher.waitForIdle();
+      now += 1000;
+      await watcher.pollOnce();
+      await watcher.waitForIdle();
+      const item = listInboxItems(fixture.database).find(
+        (entry) => entry.videoPath === looseName,
+      );
+      expect(item).toBeDefined();
+      if (!item) throw new Error('Loose movie was not scanned.');
+      await expect(
+        acceptInboxCandidate(
+          {
+            database: fixture.database,
+            libraryRoot: fixture.libraryRoot,
+            metadataWriter: fixture.writer,
+            operationExecutor: fixture.executor,
+          },
+          item,
+          { tmdbId: 33, approved: true, organize: true },
+        ),
+      ).rejects.toThrow('destination_exists');
+      expect(await readFile(join(fixture.libraryRoot, looseName), 'utf8')).toBe(
+        'new video',
+      );
+      expect(await readFile(join(fixture.folder, videoName), 'utf8')).toBe(
+        'video',
+      );
+      await expect(
+        readFile(join(fixture.libraryRoot, 'Amber.Coast.2004.nfo')),
+      ).rejects.toMatchObject({ code: 'ENOENT' });
+      expect(fixture.requests).toEqual([]);
+      expect(fixture.executor.listHistory()).toEqual([]);
+    } finally {
+      await watcher.stop();
+      fixture.database.close();
+      await rm(fixture.temporaryDirectory, { recursive: true, force: true });
+    }
+  });
+
   it('automatically accepts a high-confidence movie and keeps its organized paths stable', async () => {
     const fixture = await createFixture();
     const looseName = 'Amber.Coast.2004.1080p.AC3.mkv';

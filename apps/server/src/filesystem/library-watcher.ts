@@ -82,8 +82,10 @@ export class InboxRematchError extends Error {
   }
 }
 
+const EMPTY_SCANS_BEFORE_MISSING = 3;
+
 /**
- * Polls the shallow library, waits for stable files, and recognizes one item
+ * Polls the library, waits for stable files, and recognizes one item
  * at a time without making filesystem changes.
  */
 export class LibraryWatcher {
@@ -105,6 +107,7 @@ export class LibraryWatcher {
   private paused: boolean;
   private automaticWrites: boolean;
   private readonly exclusions: string[];
+  private consecutiveEmptyScans = 0;
 
   /**
    * Creates the watcher and its single-worker recognition queue.
@@ -281,7 +284,13 @@ export class LibraryWatcher {
         sourcePath,
         moviePaths,
         moviePaths.length === 1 ? sourcePath : null,
-        entry.videoPaths.length === 1 && moviePaths.length === 1,
+        entry.videoPaths.length === 1 &&
+          moviePaths.length === 1 &&
+          isOrganizedMovieFolder(
+            entry.folderPath,
+            sourcePath,
+            entry.companions,
+          ),
       );
       if (observation) {
         observations.push(observation);
@@ -305,6 +314,21 @@ export class LibraryWatcher {
        SET status = 'missing', updated_at = ?
        WHERE source_path = ?`,
     );
+    // An empty scan of a library that had items usually means an unmounted
+    // share; require repeated confirmation before discarding recognition state.
+    if (observations.length === 0 && existingRows.length > 0) {
+      this.consecutiveEmptyScans += 1;
+      if (this.consecutiveEmptyScans < EMPTY_SCANS_BEFORE_MISSING) {
+        this.onError(
+          new Error(
+            'The library scan found no videos; existing items were kept. Check that the library is mounted.',
+          ),
+        );
+        return;
+      }
+    } else {
+      this.consecutiveEmptyScans = 0;
+    }
     for (const row of existingRows) {
       if (!seenPaths.has(row.source_path)) {
         markMissing.run(now, row.source_path);
@@ -512,6 +536,9 @@ export class LibraryWatcher {
           undefined,
         );
         if (!best || best.score <= 90) {
+          continue;
+        }
+        if (item.candidates.some((c) => c !== best && c.score === best.score)) {
           continue;
         }
         try {
@@ -830,6 +857,34 @@ function toInboxItem(row: RawInboxItem, database: SqliteDatabase): InboxItem {
     season: episode?.season ?? null,
     episode: episode?.episode ?? null,
   };
+}
+
+/**
+ * A movie folder is organized only when it follows the `Title (year)` layout,
+ * the video name extends the folder name, and the video has an NFO sidecar.
+ */
+function isOrganizedMovieFolder(
+  folderPath: string,
+  videoPath: string,
+  companions: string[],
+): boolean {
+  const folderName = folderPath.slice(folderPath.lastIndexOf('/') + 1);
+  if (!/^.+ \(\d{4}\)$/.test(folderName)) return false;
+  const videoName = videoPath.slice(videoPath.lastIndexOf('/') + 1);
+  const stem = videoName.slice(0, videoName.lastIndexOf('.'));
+  if (
+    !stem
+      .toLocaleLowerCase('en-US')
+      .startsWith(folderName.toLocaleLowerCase('en-US'))
+  ) {
+    return false;
+  }
+  const nfoName = `${stem}.nfo`.toLocaleLowerCase('en-US');
+  return companions.some(
+    (path) =>
+      path.slice(path.lastIndexOf('/') + 1).toLocaleLowerCase('en-US') ===
+      nfoName,
+  );
 }
 
 async function observeVideo(

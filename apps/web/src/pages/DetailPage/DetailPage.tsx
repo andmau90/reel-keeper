@@ -41,6 +41,8 @@ const reviewReasonLabel = (reason: string): string => {
       'Il file contiene più episodi: separalo in file singoli prima di organizzarlo.',
     ambiguous_series:
       'Più serie hanno lo stesso punteggio. Seleziona quella corretta.',
+    ambiguous_match:
+      'Più film hanno lo stesso punteggio. Seleziona quello corretto.',
     invalid_episode:
       'Il numero di episodio non è valido: usa S01E01; per gli speciali usa S00E01.',
   };
@@ -167,6 +169,9 @@ export const DetailPage = ({
                   result={result}
                   rank={index + 1}
                   isAccepted={item.acceptedTmdbId === result.candidate.id}
+                  canReorganize={Boolean(
+                    item.videoPath && !item.videoPath.includes('/'),
+                  )}
                   canAccept={Boolean(item.videoPath)}
                   acceptingCandidateId={acceptingCandidateId}
                   onAccept={onAccept}

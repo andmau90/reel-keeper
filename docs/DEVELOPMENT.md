@@ -54,6 +54,14 @@ Optional variables:
 | `WATCHER_STABILITY_SECONDS`        | `15`              | required stable time                         |
 | `REELKEEPER_SYSTEM_DIRECTORIES`    | `@eaDir,#recycle` | directory basenames excluded from every scan |
 | `REELKEEPER_ENABLE_MOVIE_DELETION` | `false`           | enable whole-movie removal                   |
+| `REELKEEPER_ACCESS_PASSWORD`       | unset             | HTTP Basic password (8+ characters)          |
+| `REELKEEPER_ALLOW_REMOTE`          | `false`           | permit a non-loopback `REELKEEPER_HOST`      |
+
+A `REELKEEPER_HOST` that is not loopback (`127.x`, `::1`, `localhost`) is
+refused at startup unless `REELKEEPER_ALLOW_REMOTE=true` and
+`REELKEEPER_ACCESS_PASSWORD` are both set. With a password, every endpoint but
+`/api/health` requires HTTP Basic authentication over HTTP; terminate TLS at a
+reverse proxy before exposing the server to an untrusted network.
 
 `REELKEEPER_SYSTEM_DIRECTORIES` is a comma-separated list of directory names,
 not paths or glob patterns. Matching ignores case and prunes each matching

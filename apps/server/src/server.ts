@@ -94,6 +94,8 @@ async function runServer(): Promise<void> {
       },
     });
     server = createServer({
+      logger: true,
+      accessPassword: config.accessPassword,
       movieDeletionEnabled: config.movieDeletionEnabled,
       restart:
         process.env.REELKEEPER_SUPERVISED === '1' && process.send

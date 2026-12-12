@@ -423,6 +423,7 @@ export type ApiHistoryBatch = z.infer<typeof ApiHistoryBatchSchema>;
  */
 export const ApiErrorResponseSchema = z.object({
   error: z.string().min(1),
+  code: z.enum(['destination_exists']).optional(),
 });
 
 const MovieMetadataSchema = z.object({

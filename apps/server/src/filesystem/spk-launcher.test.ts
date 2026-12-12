@@ -21,6 +21,70 @@ async function freePort() {
 }
 
 describe('Synology package launcher', () => {
+  it('requires the access password on every route when configured', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'reelkeeper-spk-auth-'));
+    let child;
+    try {
+      await mkdir(join(dir, 'web'), { recursive: true });
+      await writeFile(join(dir, 'web', 'index.html'), 'test');
+      for (const name of [
+        'launcher.mjs',
+        'package-admin.mjs',
+        'package-admin.html',
+      ]) {
+        await writeFile(
+          join(dir, name),
+          await readFile(resolve('deploy/synology/spk', name)),
+        );
+      }
+      const backendPort = await freePort();
+      let webPort = await freePort();
+      while (webPort === backendPort) webPort = await freePort();
+      child = spawn(process.execPath, [join(dir, 'launcher.mjs')], {
+        env: {
+          ...process.env,
+          MOVIE_LIBRARY_ROOT: '',
+          TMDB_ACCESS_TOKEN: '',
+          REELKEEPER_ACCESS_PASSWORD: 'long-enough-secret',
+          REELKEEPER_PORT: String(backendPort),
+          REELKEEPER_SPK_WEB_PORT: String(webPort),
+          REELKEEPER_SPK_VAR: dir,
+          REELKEEPER_DATA_DIR: join(dir, 'data'),
+        },
+        stdio: 'pipe',
+      });
+      const base = `http://127.0.0.1:${webPort}`;
+      let response;
+      for (let attempt = 0; attempt < 50 && !response; attempt++) {
+        try {
+          response = await fetch(`${base}/`);
+        } catch {
+          await delay(50);
+        }
+      }
+      expect(response?.status).toBe(401);
+      expect(response?.headers.get('www-authenticate')).toContain('Basic');
+      const wrong = `Basic ${Buffer.from('user:wrong-password').toString('base64')}`;
+      expect(
+        (await fetch(`${base}/`, { headers: { Authorization: wrong } })).status,
+      ).toBe(401);
+      expect((await fetch(`${base}/package-admin/api`)).status).toBe(401);
+      const valid = `Basic ${Buffer.from('user:long-enough-secret').toString('base64')}`;
+      const allowed = await fetch(`${base}/`, {
+        headers: { Authorization: valid },
+      });
+      expect(allowed.status).toBe(200);
+      expect(await allowed.text()).toBe('test');
+    } finally {
+      if (child && child.exitCode === null && child.signalCode === null) {
+        const exited = once(child, 'exit');
+        child.kill('SIGTERM');
+        await exited;
+      }
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it('starts administration without configuration and saves initial settings', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'reelkeeper-spk-setup-'));
     let child;

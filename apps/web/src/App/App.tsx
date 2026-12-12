@@ -12,7 +12,7 @@ import {
   type ApiLibrarySeries,
 } from '@reelkeeper/shared';
 import './App.css';
-import { errorMessage, requestJson } from '../utils/api';
+import { ApiRequestError, errorMessage, requestJson } from '../utils/api';
 import { readRoute, type Route } from './routes';
 import { useInboxEvents } from './useInboxEvents';
 import { ActivityHeader } from '../components/ActivityHeader/ActivityHeader';
@@ -302,7 +302,7 @@ export const App = () => {
       return;
     setAcceptingCandidateId(tmdbId);
     try {
-      await requestJson(
+      const result = await requestJson(
         `/api/inbox/${encodeURIComponent(item.id)}/accept`,
         ApiMovieMetadataRefreshResponseSchema,
         {
@@ -311,6 +311,11 @@ export const App = () => {
           body: JSON.stringify({ tmdbId, organize: true, approved: true }),
         },
       );
+      if (result.moveStatus === 'review') {
+        throw new Error(
+          'Impossibile organizzare il video: la destinazione richiede una verifica.',
+        );
+      }
       await Promise.all([
         requestJson('/api/inbox', ApiInboxListResponseSchema),
         requestJson('/api/library', ApiLibraryResponseSchema),
@@ -330,6 +335,70 @@ export const App = () => {
             : '/inbox',
       );
     } catch (requestError) {
+      if (
+        requestError instanceof ApiRequestError &&
+        requestError.code === 'destination_exists' &&
+        item.videoPath
+      ) {
+        const videoPath = item.videoPath;
+        const stem = videoPath
+          .slice(0, videoPath.lastIndexOf('.'))
+          .toLowerCase();
+        const paths = associatedFiles.filter((path) => {
+          const lower = path.toLowerCase();
+          return (
+            path === videoPath ||
+            lower.startsWith(`${stem}.`) ||
+            (lower.startsWith(`${stem}-`) &&
+              /^-(?:thumb|poster|fanart|clearlogo)\./.test(
+                lower.slice(stem.length),
+              ))
+          );
+        });
+        if (!paths.includes(videoPath)) {
+          setError(
+            'Destinazione occupata. Aggiorna la libreria prima di eliminare la nuova copia.',
+          );
+          return;
+        }
+        if (
+          await confirmation.confirm(
+            'La destinazione è già occupata. Spostare la nuova copia e i suoi file collegati nel cestino recuperabile, senza modificare la destinazione? Potrai annullare dalla Cronologia.',
+          )
+        ) {
+          try {
+            await requestJson(
+              '/api/library/companions/delete',
+              ApiLibraryCompanionDeleteResponseSchema,
+              {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  videoPath,
+                  filePaths: paths,
+                  approved: true,
+                }),
+              },
+            );
+            const library = await requestJson(
+              '/api/library',
+              ApiLibraryResponseSchema,
+            );
+            setFolders(library.folders);
+            setLooseFiles(library.looseFiles);
+            setSeries(library.series);
+            setMovieDeletionEnabled(library.movieDeletionEnabled);
+            navigate('/inbox');
+          } catch (deletionError) {
+            setError(errorMessage(deletionError));
+          }
+        } else {
+          setError(
+            'Destinazione occupata: nessun file è stato modificato. La sostituzione della copia esistente non è ancora disponibile.',
+          );
+        }
+        return;
+      }
       setError(errorMessage(requestError));
     } finally {
       setAcceptingCandidateId(null);

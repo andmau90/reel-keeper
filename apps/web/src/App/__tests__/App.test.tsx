@@ -483,6 +483,73 @@ describe('App', () => {
     },
   );
 
+  it.each(['movie', 'episode'] as const)(
+    'offers to discard the new %s copy only after a destination conflict',
+    async (mediaType) => {
+      const item: ApiInboxItem = {
+        ...inboxItem,
+        mediaType,
+        season: mediaType === 'episode' ? 1 : null,
+        episode: mediaType === 'episode' ? 1 : null,
+      };
+      const fetchMock = mockApi(item, [], [], item);
+      const originalFetch = fetchMock.getMockImplementation();
+      if (!originalFetch) throw new Error('Missing fetch mock.');
+      fetchMock.mockImplementation(
+        async (input: RequestInfo | URL, init?: RequestInit) => {
+          if (String(input) === `/api/inbox/${itemId}/accept`) {
+            return jsonResponse(
+              { error: 'Destinazione occupata', code: 'destination_exists' },
+              409,
+            );
+          }
+          return originalFetch(input, init);
+        },
+      );
+      window.history.replaceState({}, '', `/inbox/${itemId}`);
+      render(<App />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Accetta' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Conferma' }));
+      expect(await screen.findByRole('dialog')).toHaveTextContent(
+        'Spostare la nuova copia e i suoi file collegati',
+      );
+      expect(fetchMock).not.toHaveBeenCalledWith(
+        '/api/library/companions/delete',
+        expect.anything(),
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Conferma' }));
+      await waitFor(() =>
+        expect(fetchMock).toHaveBeenCalledWith(
+          '/api/library/companions/delete',
+          expect.objectContaining({
+            method: 'POST',
+            body: JSON.stringify({
+              videoPath: item.videoPath,
+              filePaths: [item.videoPath, ...libraryFolder.companions],
+              approved: true,
+            }),
+          }),
+        ),
+      );
+    },
+  );
+
+  it('allows organizing an already accepted loose video again', async () => {
+    const item: ApiInboxItem = {
+      ...inboxItem,
+      sourcePath: 'Amber.Coast.2004.mkv',
+      videoPath: 'Amber.Coast.2004.mkv',
+      accepted: true,
+      acceptedTmdbId: 33,
+    };
+    mockApi(item, [], [], item);
+    window.history.replaceState({}, '', `/inbox/${itemId}`);
+    render(<App />);
+    expect(
+      await screen.findByRole('button', { name: 'Organizza' }),
+    ).toBeEnabled();
+  });
+
   it.each([false, true])(
     'shows the review badge in detail only for unaccepted items (accepted: %s)',
     async (accepted) => {

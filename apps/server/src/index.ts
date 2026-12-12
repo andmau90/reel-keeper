@@ -1,20 +1,9 @@
 import Fastify from 'fastify';
 import { randomUUID } from 'node:crypto';
 import { lstat, readFile, realpath } from 'node:fs/promises';
-import {
-  basename,
-  extname,
-  resolve,
-  relative,
-  sep,
-  isAbsolute,
-} from 'node:path';
+import { basename, extname, relative, sep, isAbsolute } from 'node:path';
 import {
   ApiErrorResponseSchema,
-  ApiHealthResponseSchema,
-  ApiHistoryResponseSchema,
-  ApiHistoryUndoRequestSchema,
-  ApiHistoryUndoResponseSchema,
   ApiInboxItemSchema,
   ApiInboxListResponseSchema,
   ApiLibraryCompanionDeleteRequestSchema,
@@ -24,11 +13,7 @@ import {
   ApiMovieMetadataEditRequestSchema,
   ApiMovieMetadataEditResponseSchema,
   ApiMovieMetadataRefreshRequestSchema,
-  ApiMovieMetadataRefreshResponseSchema,
   ApiMovieMetadataResponseSchema,
-  ApiSettingsResponseSchema,
-  ApiSettingsUpdateRequestSchema,
-  ApiServerRestartRequestSchema,
 } from '@reelkeeper/shared';
 import type { SqliteDatabase } from './db/connection.js';
 import type { InboxEventBus } from './inbox-events.js';
@@ -38,10 +23,7 @@ import {
   listInboxItems,
   rematchInboxItem,
 } from './filesystem/library-watcher.js';
-import type {
-  InboxItem,
-  LibraryWatcher,
-} from './filesystem/library-watcher.js';
+import type { LibraryWatcher } from './filesystem/library-watcher.js';
 import {
   linkedCompanionsForVideo,
   scanLibrary,
@@ -52,15 +34,22 @@ import type { MovieSearchProvider } from './recognizer.js';
 import type { MovieMetadataWriter } from './filesystem/metadata-writer.js';
 import { EpisodeReviewError } from './filesystem/metadata-writer.js';
 import type { OperationExecutor } from './filesystem/operation-executor.js';
-import { readKodiNfo } from './kodi-nfo.js';
-import {
-  formatMovieFolderName,
-  formatMovieVideoName,
-  planMove,
-  parseEpisodeFilename,
-} from '@reelkeeper/core';
+import { parseEpisodeFilename } from '@reelkeeper/core';
 import type { MovieMovePlan } from '@reelkeeper/core';
-import { SettingsError, type ServerSettings } from './settings.js';
+import { type ServerSettings } from './settings.js';
+import { registerServerRoutes } from './server-routes.js';
+import { registerHistoryRoutes } from './history-routes.js';
+import {
+  acceptInboxCandidate,
+  MoviePlacementReviewError,
+} from './inbox-acceptance.js';
+import {
+  escapeRegExp,
+  missingMovieFiles,
+  readLibraryMetadata,
+  readLooseLibraryMetadata,
+  toApiInboxItem,
+} from './library-view.js';
 
 /**
  * Dependencies used by the API and its server lifecycle.
@@ -68,6 +57,10 @@ import { SettingsError, type ServerSettings } from './settings.js';
 export interface ServerOptions {
   /** Enables the approval-gated whole-movie removal endpoint. */
   movieDeletionEnabled?: boolean;
+  /** Enables request logging; disabled by default so tests stay quiet. */
+  logger?: boolean;
+  /** Requires HTTP Basic authentication for every endpoint but health. */
+  accessPassword?: string;
   /** Gracefully stops this process; the supervisor starts its replacement. */
   restart?: () => Promise<void>;
   /** Restart-only server settings with credential-redacted responses. */
@@ -99,115 +92,8 @@ export interface ServerOptions {
  * @returns A configured Fastify instance.
  */
 export function createServer(options: ServerOptions = {}) {
-  const server = Fastify({ logger: true });
-  const instanceId = randomUUID();
-  let restarting = false;
-  const eventStreams = new Set<import('node:http').ServerResponse>();
-  const settingsResponse = () =>
-    ApiSettingsResponseSchema.parse({
-      ...options.settings?.get(),
-      restartAvailable: Boolean(options.restart),
-    });
-  server.addHook('preClose', async () => {
-    for (const stream of eventStreams) stream.end();
-    eventStreams.clear();
-  });
-
-  server.get('/api/server/instance', async (_request, reply) => {
-    reply.header('Cache-Control', 'no-store');
-    return { instanceId };
-  });
-
-  server.post<{ Body: unknown }>(
-    '/api/server/restart',
-    {
-      onResponse: async (_request, reply) => {
-        if (reply.statusCode !== 202) return;
-        setImmediate(() => {
-          void options.restart?.().catch((error: unknown) => {
-            server.log.error({ err: error }, 'Server restart failed.');
-          });
-        });
-      },
-    },
-    async (request, reply) => {
-      reply.header('Cache-Control', 'no-store');
-      if (!ApiServerRestartRequestSchema.safeParse(request.body).success) {
-        return reply
-          .code(400)
-          .send({ error: 'Il riavvio richiede una conferma esplicita.' });
-      }
-      if (!options.restart) {
-        return reply.code(503).send({
-          error:
-            'Riavvio non disponibile: avvia il server tramite il supervisore.',
-        });
-      }
-      if (restarting) {
-        return reply.code(409).send({ error: 'Riavvio già in corso.' });
-      }
-      restarting = true;
-      return reply.code(202).send({ instanceId });
-    },
-  );
-
-  server.get('/api/health', async () =>
-    ApiHealthResponseSchema.parse({ status: 'ok' }),
-  );
-
-  server.get('/api/settings', async (_request, reply) => {
-    reply.header('Cache-Control', 'no-store');
-    if (!options.settings) {
-      return reply
-        .code(503)
-        .send({ error: 'Le impostazioni server non sono disponibili.' });
-    }
-    return settingsResponse();
-  });
-
-  server.put<{ Body: unknown }>(
-    '/api/settings',
-    {
-      errorHandler: (error, request, reply) => {
-        request.log.warn('Settings request rejected without logging its body.');
-        const code =
-          error.statusCode && error.statusCode >= 400 && error.statusCode < 500
-            ? error.statusCode
-            : 500;
-        return reply.header('Cache-Control', 'no-store').code(code).send({
-          error: 'Richiesta impostazioni non valida o non elaborabile.',
-        });
-      },
-    },
-    async (request, reply) => {
-      reply.header('Cache-Control', 'no-store');
-      if (!options.settings) {
-        return reply
-          .code(503)
-          .send({ error: 'Le impostazioni server non sono disponibili.' });
-      }
-      const parsed = ApiSettingsUpdateRequestSchema.safeParse(request.body);
-      if (!parsed.success) {
-        return reply.code(400).send({
-          error:
-            'Impostazioni non valide: verifica i percorsi, i tempi e la conferma.',
-        });
-      }
-      try {
-        options.settings.update(parsed.data);
-        return settingsResponse();
-      } catch (error) {
-        if (error instanceof SettingsError) {
-          return reply.code(error.statusCode).send({ error: error.message });
-        }
-        request.log.error('Server settings update failed.');
-        return reply
-          .code(500)
-          .send({ error: 'Impossibile aggiornare le impostazioni server.' });
-      }
-    },
-  );
-
+  const server = Fastify({ logger: options.logger ?? false });
+  registerServerRoutes(server, options);
   server.get<{ Querystring: { limit?: string; offset?: string } }>(
     '/api/inbox',
     async (request, reply) => {
@@ -983,142 +869,26 @@ export function createServer(options: ServerOptions = {}) {
         }
         return result;
       } catch (error) {
-        if (error instanceof EpisodeReviewError) {
-          return reply
-            .code(409)
-            .send(ApiErrorResponseSchema.parse({ error: error.message }));
+        if (
+          error instanceof EpisodeReviewError ||
+          error instanceof MoviePlacementReviewError
+        ) {
+          return reply.code(409).send(
+            ApiErrorResponseSchema.parse({
+              error: error.message,
+              code: error.code,
+            }),
+          );
         }
         throw error;
       }
     },
   );
 
-  server.get('/api/history', async (_request, reply) => {
-    if (!options.operationExecutor) {
-      return reply.code(503).send(
-        ApiErrorResponseSchema.parse({
-          error: 'Operation history is not configured.',
-        }),
-      );
-    }
-
-    return ApiHistoryResponseSchema.parse({
-      batches: options.operationExecutor.listHistory(),
-    });
-  });
-
-  server.post<{ Params: { id: string }; Body: unknown }>(
-    '/api/history/:id/undo',
-    async (request, reply) => {
-      if (!options.operationExecutor) {
-        return reply.code(503).send(
-          ApiErrorResponseSchema.parse({
-            error: 'Operation history is not configured.',
-          }),
-        );
-      }
-      if (!ApiHistoryUndoRequestSchema.safeParse(request.body).success) {
-        return reply.code(400).send(
-          ApiErrorResponseSchema.parse({
-            error: 'Explicit approval is required before undoing operations.',
-          }),
-        );
-      }
-
-      const history = options.operationExecutor.listHistory();
-      const batch = history.find((entry) => entry.id === request.params.id);
-      if (!batch) {
-        return reply.code(404).send(
-          ApiErrorResponseSchema.parse({
-            error: 'Operation batch was not found.',
-          }),
-        );
-      }
-      if (batch.status !== 'completed' && batch.status !== 'partial_undo') {
-        return reply.code(409).send(
-          ApiErrorResponseSchema.parse({
-            error: `Operation batch cannot be undone from ${batch.status}.`,
-          }),
-        );
-      }
-
-      const undo = options.operationExecutor.undoBatch.bind(
-        options.operationExecutor,
-        batch.id,
-      );
-      const result = options.inboxEvents
-        ? await options.inboxEvents.withLibraryLock(undo)
-        : await undo();
-      if (options.database) {
-        for (const item of listInboxItems(options.database)) {
-          options.inboxEvents?.publish(item);
-        }
-      }
-      return ApiHistoryUndoResponseSchema.parse(result);
-    },
-  );
-
-  server.get('/api/events', (request, reply) => {
-    if (!options.database || !options.inboxEvents) {
-      return reply.code(503).send(
-        ApiErrorResponseSchema.parse({
-          error: 'Inbox event stream is not configured.',
-        }),
-      );
-    }
-
-    reply.hijack();
-    const response = reply.raw;
-    eventStreams.add(response);
-    response.writeHead(200, {
-      'Cache-Control': 'no-cache, no-transform',
-      Connection: 'keep-alive',
-      'Content-Type': 'text/event-stream; charset=utf-8',
-      'X-Accel-Buffering': 'no',
-    });
-
-    const send = (event: string, data: unknown) => {
-      if (!response.destroyed) {
-        response.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
-      }
-    };
-    const unsubscribe = options.inboxEvents.subscribe((item) => {
-      send('inbox.updated', toApiInboxItem(item));
-    });
-    const unsubscribeActivity = options.inboxEvents.subscribeActivity(
-      (activity) => {
-        send('activity.updated', activity);
-      },
-    );
-    const heartbeat = setInterval(() => {
-      if (!response.destroyed) {
-        response.write(': heartbeat\n\n');
-      }
-    }, 15_000);
-    let closed = false;
-    const cleanup = () => {
-      if (closed) {
-        return;
-      }
-      closed = true;
-      eventStreams.delete(response);
-      clearInterval(heartbeat);
-      unsubscribe();
-      unsubscribeActivity();
-      request.raw.off('close', cleanup);
-      response.off('close', cleanup);
-    };
-    request.raw.on('close', cleanup);
-    response.on('close', cleanup);
-
-    send(
-      'inbox.snapshot',
-      ApiInboxListResponseSchema.parse({
-        items: listInboxItems(options.database).map(toApiInboxItem),
-      }),
-    );
-    send('activity.updated', options.inboxEvents.getActivity());
-    return reply;
+  const eventStreams = registerHistoryRoutes(server, options);
+  server.addHook('preClose', async () => {
+    for (const stream of eventStreams) stream.end();
+    eventStreams.clear();
   });
 
   if (options.watcher) {
@@ -1133,513 +903,4 @@ export function createServer(options: ServerOptions = {}) {
   return server;
 }
 
-function toApiInboxItem(item: InboxItem) {
-  return ApiInboxItemSchema.parse({
-    id: item.id,
-    sourcePath: item.sourcePath,
-    videoPath: item.videoPath,
-    status: item.status,
-    accepted: item.accepted,
-    acceptedTmdbId: item.acceptedTmdbId,
-    mediaType: item.mediaType ?? 'movie',
-    season: item.season ?? null,
-    episode: item.episode ?? null,
-    parsedTitle: item.parsedTitle,
-    parsedYear: item.parsedYear,
-    candidates: item.candidates,
-    reviewReason: item.reviewReason,
-    errorMessage: item.errorMessage,
-    createdAt: item.createdAt,
-    updatedAt: item.updatedAt,
-    lastSeenAt: item.lastSeenAt,
-  });
-}
-
-async function readLibraryMetadata(
-  libraryRoot: string,
-  folderPath: string,
-  videoPaths: string[],
-): Promise<{ title: string; plot: string } | null> {
-  if (videoPaths.length !== 1) {
-    return null;
-  }
-  const videoName = basename(videoPaths[0] ?? '');
-  if (!videoName) {
-    return null;
-  }
-  const stem = videoName.slice(
-    0,
-    videoName.length - (extname(videoName).length || 0),
-  );
-  const nfoPath = resolve(libraryRoot, folderPath, `${stem}.nfo`);
-  try {
-    const info = await lstat(nfoPath);
-    if (info.isSymbolicLink() || !info.isFile()) {
-      return null;
-    }
-    const document = readKodiNfo(await readFile(nfoPath, 'utf8'));
-    return {
-      title: document.metadata.title,
-      plot: document.metadata.plot,
-    };
-  } catch (error) {
-    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
-      return null;
-    }
-    throw error;
-  }
-}
-
-async function readLooseLibraryMetadata(
-  libraryRoot: string,
-  videoPath: string,
-): Promise<{ title: string; plot: string } | null> {
-  const stem = videoPath.slice(
-    0,
-    videoPath.length - (extname(videoPath).length || 0),
-  );
-  const nfoPath = resolve(libraryRoot, `${stem}.nfo`);
-  try {
-    const info = await lstat(nfoPath);
-    if (info.isSymbolicLink() || !info.isFile()) {
-      return null;
-    }
-    const document = readKodiNfo(await readFile(nfoPath, 'utf8'));
-    return {
-      title: document.metadata.title,
-      plot: document.metadata.plot,
-    };
-  } catch (error) {
-    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
-      return null;
-    }
-    throw error;
-  }
-}
-
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
-function missingMovieFiles(
-  companions: string[],
-  videoPath: string,
-): Array<'NFO' | 'Poster' | 'Fanart'> {
-  const videoName = basename(videoPath);
-  const stem = videoName.slice(0, videoName.length - extname(videoName).length);
-  const filenames = new Set(
-    companions.map((path) => basename(path).toLocaleLowerCase('en-US')),
-  );
-  const artworkExtensions = ['jpg', 'jpeg', 'png', 'webp'];
-  const hasArtwork = (names: string[]) =>
-    names.some((name) =>
-      artworkExtensions.some((extension) =>
-        filenames.has(`${name.toLocaleLowerCase('en-US')}.${extension}`),
-      ),
-    );
-  const missing: Array<'NFO' | 'Poster' | 'Fanart'> = [];
-
-  if (!filenames.has(`${stem}.nfo`.toLocaleLowerCase('en-US'))) {
-    missing.push('NFO');
-  }
-  if (!hasArtwork(['poster', `${stem}-poster`])) {
-    missing.push('Poster');
-  }
-  if (!hasArtwork(['fanart', `${stem}-fanart`])) {
-    missing.push('Fanart');
-  }
-  return missing;
-}
-
-/**
- * Applies the same metadata and organization flow for manual and automatic acceptance.
- *
- * @param options Persistence and filesystem services.
- * @param item Recognized inbox item.
- * @param request Approved candidate and write options.
- * @returns Metadata and organization results.
- */
-export async function acceptInboxCandidate(
-  ...args: Parameters<typeof acceptInboxCandidateUnlocked>
-) {
-  const [options, item, request] = args;
-  const accept = async () => {
-    const current = getInboxItem(options.database, item.id);
-    if (!current?.videoPath || current.status === 'missing')
-      throw new Error('The video is no longer available for acceptance.');
-    if (parseEpisodeFilename(current.videoPath)) {
-      const info = await lstat(
-        await resolveSafeLibraryPath(options.libraryRoot, current.videoPath),
-      );
-      const signature = JSON.stringify([
-        { path: current.videoPath, size: info.size, mtimeMs: info.mtimeMs },
-      ]);
-      if (signature !== current.fileSignature)
-        throw new EpisodeReviewError(
-          'The episode changed; wait for it to stabilize before acceptance.',
-        );
-    }
-    return acceptInboxCandidateUnlocked(options, current, request);
-  };
-  return options.inboxEvents
-    ? options.inboxEvents.withLibraryLock(accept)
-    : accept();
-}
-
-async function acceptInboxCandidateUnlocked(
-  options: {
-    database: SqliteDatabase;
-    libraryRoot: string;
-    metadataWriter: NonNullable<ServerOptions['metadataWriter']>;
-    operationExecutor?: ServerOptions['operationExecutor'];
-    inboxEvents?: InboxEventBus;
-  },
-  item: InboxItem,
-  request: {
-    tmdbId: number;
-    approved: true;
-    organize?: boolean;
-    replaceArtwork?: boolean;
-  },
-) {
-  if (!item.videoPath || !options.metadataWriter.refresh) {
-    throw new Error(
-      'Metadata acceptance requires an available movie video and writer.',
-    );
-  }
-  const activity = options.inboxEvents?.beginActivity('saving', item.videoPath);
-  try {
-    if (parseEpisodeFilename(item.videoPath)) {
-      if (
-        !options.metadataWriter.refreshEpisode ||
-        !options.operationExecutor
-      ) {
-        throw new Error('TV episode acceptance is not configured.');
-      }
-      const result = await options.metadataWriter.refreshEpisode(
-        {
-          tmdbId: request.tmdbId,
-          videoPath: item.videoPath,
-          replaceArtwork: request.replaceArtwork,
-        },
-        request.approved,
-        request.organize ?? true,
-        () => activity?.update('organizing'),
-      );
-      try {
-        if (result.moved) {
-          const info = await lstat(
-            resolve(options.libraryRoot, result.videoPath),
-          );
-          recordInboxMove(
-            options.database,
-            item,
-            result.batch.batchId,
-            result.videoPath,
-            JSON.stringify([
-              {
-                path: result.videoPath,
-                size: info.size,
-                mtimeMs: info.mtimeMs,
-              },
-            ]),
-          );
-        }
-        return ApiMovieMetadataRefreshResponseSchema.parse({
-          batchId: result.batch.batchId,
-          current: await options.metadataWriter.read(result.videoPath),
-          moveBatchId: null,
-          moveStatus: result.moved ? 'moved' : 'no_op',
-        });
-      } catch (error) {
-        try {
-          await options.operationExecutor.undoBatch(result.batch.batchId);
-        } catch (undoError) {
-          throw new AggregateError(
-            [error, undoError],
-            'Episode acceptance and rollback failed.',
-            { cause: undoError },
-          );
-        }
-        throw error;
-      }
-    }
-    const batch = await options.metadataWriter.refresh(
-      {
-        tmdbId: request.tmdbId,
-        videoPath: item.videoPath,
-        replaceArtwork: request.replaceArtwork,
-      },
-      request.approved,
-    );
-    let moveBatchId: string | null = null;
-    let moveStatus: 'moved' | 'no_op' | 'review' = 'no_op';
-    if ((request.organize ?? true) && options.operationExecutor) {
-      activity?.update('organizing');
-      try {
-        const organization = await organizeInboxItem(
-          options.database,
-          options.libraryRoot,
-          options.operationExecutor,
-          item,
-          request.tmdbId,
-        );
-        moveBatchId = organization.batchId;
-        moveStatus = organization.status;
-      } catch (error) {
-        try {
-          await options.operationExecutor.undoBatch(batch.batchId);
-        } catch (undoError) {
-          throw new AggregateError(
-            [error, undoError],
-            'Organization failed and metadata writes could not be rolled back.',
-            { cause: undoError },
-          );
-        }
-        throw error;
-      }
-    } else if (request.organize ?? true) {
-      moveStatus = 'review';
-    }
-    const currentItem = getInboxItem(options.database, item.id);
-    const current = await options.metadataWriter.read(
-      currentItem?.videoPath ?? item.videoPath,
-    );
-    return ApiMovieMetadataRefreshResponseSchema.parse({
-      batchId: batch.batchId,
-      current,
-      moveBatchId,
-      moveStatus,
-    });
-  } finally {
-    activity?.finish();
-  }
-}
-
-function recordInboxMove(
-  database: SqliteDatabase,
-  item: InboxItem,
-  batchId: string,
-  videoPath: string,
-  signature: string,
-): void {
-  database.transaction(() => {
-    database
-      .prepare(
-        `INSERT INTO inbox_move_history
-       (batch_id, inbox_id, previous_source_path, previous_video_path,
-        previous_file_signature, previous_status, previous_stable_intervals)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .run(
-        batchId,
-        item.id,
-        item.sourcePath,
-        item.videoPath,
-        item.fileSignature,
-        item.status,
-        item.stableIntervals,
-      );
-    database
-      .prepare(
-        `UPDATE inbox_items SET source_path = ?, video_path = ?, file_signature = ?,
-       stable_intervals = 3, status = 'candidates_found', updated_at = ?, last_seen_at = ?
-       WHERE id = ?`,
-      )
-      .run(
-        videoPath,
-        videoPath,
-        signature,
-        new Date().toISOString(),
-        new Date().toISOString(),
-        item.id,
-      );
-  })();
-}
-
-async function organizeInboxItem(
-  database: SqliteDatabase,
-  libraryRoot: string,
-  executor: Pick<OperationExecutor, 'executePlan' | 'undoBatch'>,
-  item: InboxItem,
-  tmdbId: number,
-): Promise<{
-  batchId: string | null;
-  status: 'moved' | 'no_op' | 'review';
-}> {
-  const candidate = item.candidates.find(
-    (entry) => entry.candidate.id === tmdbId,
-  );
-  if (!candidate) {
-    return { batchId: null, status: 'review' };
-  }
-  if (candidate.candidate.year == null) {
-    return { batchId: null, status: 'review' };
-  }
-
-  const folderName = formatMovieFolderName(
-    candidate.candidate.title,
-    candidate.candidate.year,
-  );
-  if (!folderName) {
-    return { batchId: null, status: 'review' };
-  }
-
-  const scan = await scanLibrary(libraryRoot);
-  const entry = scan.entries.find((entry) =>
-    entry.kind === 'loose_file'
-      ? entry.sourcePath === item.sourcePath
-      : entry.folderPath === item.sourcePath ||
-        entry.videoPaths.includes(item.videoPath ?? ''),
-  );
-
-  let plan: MovieMovePlan;
-  if (!entry) {
-    return { batchId: null, status: 'review' };
-  }
-  if (entry.kind === 'loose_file') {
-    plan = planMove({
-      kind: 'loose_file',
-      sourcePath: entry.sourcePath,
-      companions: entry.companions,
-      existingPaths: scan.existingPaths,
-      movie: {
-        title: candidate.candidate.title,
-        year: candidate.candidate.year,
-      },
-    });
-  } else {
-    plan = planMove({
-      kind: 'existing_folder',
-      folderPath: entry.folderPath,
-      videoPaths: entry.videoPaths,
-      companions: entry.companions,
-      existingPaths: scan.existingPaths,
-      movie: {
-        title: candidate.candidate.title,
-        year: candidate.candidate.year,
-      },
-    });
-  }
-
-  if (plan.status === 'no_op') {
-    return { batchId: null, status: 'no_op' };
-  }
-  if (plan.status !== 'ready') {
-    return { batchId: null, status: 'review' };
-  }
-
-  const result = await executor.executePlan(plan, true);
-  if (!item.videoPath)
-    throw new Error('Missing source video for organization.');
-  const targetVideoPath = `${folderName}/${formatMovieVideoName(folderName, item.videoPath)}`;
-
-  const previousState = item.videoPath
-    ? database
-        .prepare<
-          [string],
-          {
-            tmdb_id: number;
-            locked_fields: string;
-            updated_at: string;
-          }
-        >(
-          `SELECT tmdb_id, locked_fields, updated_at
-           FROM movie_metadata_state
-           WHERE video_path = ?`,
-        )
-        .get(item.videoPath)
-    : undefined;
-
-  try {
-    const info = await lstat(resolve(libraryRoot, targetVideoPath));
-    const newSignature = JSON.stringify([
-      { path: targetVideoPath, size: info.size, mtimeMs: info.mtimeMs },
-    ]);
-    const persistOrganization = database.transaction(() => {
-      database
-        .prepare(
-          `INSERT INTO inbox_move_history
-           (batch_id, inbox_id, previous_source_path, previous_video_path,
-            previous_file_signature, previous_status, previous_stable_intervals)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
-        )
-        .run(
-          result.batchId,
-          item.id,
-          item.sourcePath,
-          item.videoPath,
-          item.fileSignature,
-          item.status,
-          item.stableIntervals,
-        );
-
-      if (item.videoPath) {
-        database
-          .prepare(
-            `INSERT INTO metadata_state_history
-             (batch_id, video_path, previous_tmdb_id,
-              previous_locked_fields, previous_updated_at, current_video_path)
-           VALUES (?, ?, ?, ?, ?, ?)`,
-          )
-          .run(
-            result.batchId,
-            item.videoPath,
-            previousState?.tmdb_id ?? null,
-            previousState?.locked_fields ?? null,
-            previousState?.updated_at ?? null,
-            targetVideoPath,
-          );
-      }
-
-      if (previousState) {
-        database
-          .prepare('DELETE FROM movie_metadata_state WHERE video_path = ?')
-          .run(item.videoPath);
-        database
-          .prepare(
-            `INSERT INTO movie_metadata_state
-             (video_path, tmdb_id, locked_fields, updated_at)
-           VALUES (?, ?, ?, ?)`,
-          )
-          .run(
-            targetVideoPath,
-            previousState.tmdb_id,
-            previousState.locked_fields,
-            previousState.updated_at,
-          );
-      }
-
-      database
-        .prepare(
-          `UPDATE inbox_items
-         SET source_path = ?, video_path = ?, file_signature = ?,
-             stable_intervals = 3, status = 'candidates_found',
-             updated_at = ?, last_seen_at = ?
-         WHERE id = ?`,
-        )
-        .run(
-          targetVideoPath,
-          targetVideoPath,
-          newSignature,
-          new Date().toISOString(),
-          new Date().toISOString(),
-          item.id,
-        );
-    });
-    persistOrganization();
-  } catch (error) {
-    try {
-      await executor.undoBatch(result.batchId);
-    } catch (undoError) {
-      throw new AggregateError(
-        [error, undoError],
-        'Organization state could not be saved and the move could not be undone.',
-        { cause: undoError },
-      );
-    }
-    throw error;
-  }
-
-  return { batchId: result.batchId, status: 'moved' };
-}
+export { acceptInboxCandidate, MoviePlacementReviewError };

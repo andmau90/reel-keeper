@@ -143,8 +143,11 @@ health response. Development mode watches compiled server/shared/core files.
 7. start the listener and library watcher;
 8. close the watcher and database on `SIGINT` or `SIGTERM`.
 
-The default listener is `127.0.0.1:3000`. It is intentionally loopback-bound.
-There is no built-in authentication or authorization layer.
+The default listener is `127.0.0.1:3000`. A non-loopback host is rejected at
+startup unless `REELKEEPER_ALLOW_REMOTE=true` and `REELKEEPER_ACCESS_PASSWORD`
+(HTTP Basic, 8+ characters) are set; without a password there is no
+authentication layer. The SPK launcher enforces the same password on its
+public port 3001 when `REELKEEPER_ACCESS_PASSWORD` is configured.
 
 `src/settings.ts` owns restart-only server preferences. The settings API exposes
 active and saved values without exposing TMDB credentials. Overrides are written
@@ -187,9 +190,13 @@ The library watcher polls on an interval and processes at most one recognition
 item at a time.
 
 A single movie video in its own folder is treated by the watcher as already
-organized: the watcher records its `organized` state without sending it through
-TMDB recognition or showing it in the Inbox. It remains visible in the Library
-with a “Già organizzato” indicator. Manual matching can still be started from
+organized only when the folder is named `Title (year)`, the video name starts
+with that folder name, and the video has an NFO sidecar. The watcher then
+records its `organized` state without sending it through TMDB recognition or
+showing it in the Inbox. Any other single-video folder (for example a release
+folder such as `Movie.2010.1080p-GRP/`) goes through normal recognition and
+placement. An organized movie remains visible in the Library with a “Già
+organizzato” indicator. Manual matching can still be started from
 its detail page; this state is distinct from an accepted TMDB match.
 Movie cards also flag missing NFO, poster, and fanart files. Artwork is
 recognized by the folder-level names (`poster`/`fanart`) or video-stem names
@@ -235,8 +242,34 @@ are excluded. Acceptance errors are persisted in the Inbox and logged; polling
 does not repeatedly retry failed writes. Scores exactly equal to 90% remain
 manual. The scanner waits for automatic acceptance before observing moved paths.
 
-Missing or ambiguous years, no candidates, unparseable names, and multiple
-videos are explicit manual-review outcomes.
+Missing or ambiguous years, no candidates, unparseable names, multiple
+videos, and ties for the top score above 90% (`ambiguous_match`) are explicit
+manual-review outcomes.
+
+### Scoring
+
+`score = clamp(round(titleScore × 0.8 + yearAdjustment), 0, 100)`, where
+`titleScore` (0–100) mixes token Dice overlap (70%) and Levenshtein similarity
+(30%) of the normalized title, taking the better of title and original title,
+and `yearAdjustment` is +20 for an exact year, −20 for a conflicting year
+(there is no ±1 tolerance) and 0 when either year is unknown. Consequences:
+
+- without a known year on both sides the score cannot exceed 80, so automatic
+  acceptance requires an exact year and a `titleScore` of about 88 or more;
+- movies without a filename year always require review;
+- TV episodes without a filename year rank by `titleScore` alone, and ties for
+  the best score require review.
+
+### Scan safeguards
+
+Sample and trailer clips (`*.sample.*`, `*-trailer.*`) and directories named
+`sample`/`samples` are never library items. Files still being downloaded are
+not recognized because their partial extensions (`.part`, `.!qB`,
+`.crdownload`) are not video extensions, and videos must remain unchanged
+(size and mtime) for the stability window. If a scan finds no videos while
+items exist, the watcher keeps them, reports a "check that the library is
+mounted" error, and marks items missing only after three consecutive empty
+scans.
 
 ## Placement planning
 
@@ -352,18 +385,21 @@ Important tables:
 | `operation_batches`    | reversible operation batch state                   |
 | `operations`           | individual steps, status, output and backup hashes |
 | `tmdb_cache`           | cached TMDB search responses                       |
-| `settings`             | future/persisted application settings              |
+| `settings`             | library-root binding and persisted settings        |
 | `schema_migrations`    | applied migration versions                         |
 
-Legacy tables `movies` and `candidates` are created by migration 001, while
-current recognition state is primarily stored in `inbox_items`.
+Legacy tables `movies` and `candidates` are created by migration 001 but are
+unused; current recognition state is stored in `inbox_items`.
+`movie_metadata_state` keeps its legacy name although, since migration 007, it
+also stores TV show/episode state through `media_type`. Renaming either would
+need a data migration with no functional benefit, so the names are retained.
 
 ## Frontend state
 
-The React application has four main routes:
+The React application has these routes:
 
 - `/inbox`: pending review and recognition results;
-- `/library`: shallow library folder scan;
+- `/library`: recursive library view of movies and series;
 - `/history`: latest operation batches and undo controls;
 - `/settings`: browser appearance and restart-only server preferences;
 - `/inbox/:id` or `/library/:id`: item detail view.

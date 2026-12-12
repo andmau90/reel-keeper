@@ -63,9 +63,14 @@ A successful update returns the same redacted shape as GET. It does not restart
 the server, move files, reset the database, or change the running watcher.
 Stability time is rounded up to a whole number of scan intervals.
 
-These are administrative endpoints, not browser-local preferences. There is no
-built-in authentication: retain loopback binding and protect remote access with
-an access-controlled reverse proxy. Do not log request bodies containing tokens.
+These are administrative endpoints, not browser-local preferences. By default
+there is no authentication and the server accepts only loopback hosts. When
+`REELKEEPER_ACCESS_PASSWORD` is set, every endpoint except `GET /api/health`
+requires HTTP Basic authentication (any user name, that password) and returns
+`401` with `WWW-Authenticate` otherwise. A non-loopback `REELKEEPER_HOST`
+additionally requires `REELKEEPER_ALLOW_REMOTE=true` and a password. Basic
+authentication over plain HTTP is not encrypted: use HTTPS at a reverse proxy
+for untrusted networks. Do not log request bodies containing tokens.
 
 ### `GET /api/server/instance`
 
@@ -163,6 +168,22 @@ Responses:
 - `409`: item unavailable, missing, state not ready, or file changed;
 - `503`: rematch dependencies not configured.
 
+### `POST /api/inbox/retry`
+
+Requeues every `error` item that has a video and returns
+`{ "retried": <count> }`. `503` when the database is not configured.
+
+### `POST /api/inbox/:id/override`
+
+Manual match: body `{ "tmdbId": <positive integer>, "title": "<text>" }`. The
+choice is remembered per source (the show folder for episodes) and replaces the
+item's candidates with that single entry at score 100, so the normal
+acceptance policy then applies. Returns the updated item, `400` for an invalid
+body, `404` for an unknown item, `503` when not configured.
+
+When the top two movie candidates tie above 90%, recognition reports
+`reviewReason: "ambiguous_match"` and automatic acceptance is skipped.
+
 ### `POST /api/inbox/:id/accept`
 
 The watcher invokes the same acceptance flow automatically for the best
@@ -196,8 +217,16 @@ Response `200`:
 
 When `organize` is true, a successful acceptance also creates a dedicated
 movie folder and moves or renames the video, NFO, and linked sidecars/artwork.
-`moveStatus` is `no_op` when the layout is already correct and `review` when a
-collision or ambiguous layout prevents the move.
+`moveStatus` is `no_op` when the layout is already correct. When no operation
+executor is configured, `moveStatus` is `review` and the move is not performed.
+
+When movie organization is available, placement is checked before metadata is
+written. A conflicting or ambiguous destination returns HTTP `409` without
+changing files; clients must display the error rather than treat it as success.
+For a destination collision, the error response additionally contains
+`"code": "destination_exists"`. The interface can offer to move the incoming
+video and its linked files to reversible trash; it does not yet support
+replacing the existing copy.
 
 For TV episodes, the candidate ID identifies a **show**, not an episode.
 TMDB show, season, and episode details are fetched before files change.
@@ -284,6 +313,12 @@ trash. Requires `{ "videoPath": "...", "approved": true }` and
 `REELKEEPER_ENABLE_MOVIE_DELETION=true`; otherwise the server returns `403`.
 Individual file removal through `/api/library/companions/delete` is independent
 of this setting and also requires explicit approval.
+
+### `POST /api/library/companions/delete`
+
+Moves selected associated files of one video to reversible trash. Requires a
+video path, the list of associated file paths, and `approved: true`; otherwise
+returns `400`. Returns `503` when reversible removal is not configured.
 
 ### `GET /api/library/artwork`
 

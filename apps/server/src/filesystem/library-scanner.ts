@@ -111,7 +111,8 @@ export async function scanLibrary(
 
     if (
       rootEntry.isDirectory() &&
-      systemDirectories.has(rootEntry.name.toLocaleLowerCase('en-US'))
+      (isExtrasDirectory(rootEntry.name) ||
+        systemDirectories.has(rootEntry.name.toLocaleLowerCase('en-US')))
     ) {
       continue;
     }
@@ -172,6 +173,7 @@ export async function scanLibrary(
       for (const entry of folderEntries) {
         if (
           entry.isDirectory() &&
+          !isExtrasDirectory(entry.name) &&
           !systemDirectories.has(entry.name.toLocaleLowerCase('en-US'))
         )
           await scanFolder(`${folderPath}/${entry.name}`, depth + 1);
@@ -192,7 +194,16 @@ export async function scanLibrary(
 
 function isVideoFile(filename: string): boolean {
   const extension = filename.slice(filename.lastIndexOf('.')).toLowerCase();
-  return VIDEO_EXTENSIONS.has(extension);
+  return VIDEO_EXTENSIONS.has(extension) && !isExtraVideo(filename);
+}
+
+/** Sample and trailer clips are never library items. */
+function isExtraVideo(filename: string): boolean {
+  return /(?:^|[\s._-])(?:sample|trailer)(?:[\s._-]|\.[^.]+$)/i.test(filename);
+}
+
+function isExtrasDirectory(name: string): boolean {
+  return /^samples?$/i.test(name);
 }
 
 function findLinkedCompanions(

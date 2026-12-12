@@ -35,6 +35,14 @@ describe('episode parsing', () => {
       episode: 1,
     });
   });
+
+  it('does not read a lone E1 token in a movie name as an absolute episode', () => {
+    expect(parseEpisodeFilename('Quiet Signal E1.mkv')).toBeNull();
+    expect(parseEpisodeFilename('Quiet Signal E012.mkv')).toMatchObject({
+      numbering: 'absolute',
+      absoluteEpisode: 12,
+    });
+  });
 });
 
 describe('episode placement', () => {

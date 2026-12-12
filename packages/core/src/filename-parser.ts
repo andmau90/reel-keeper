@@ -5,7 +5,7 @@ const YEAR_TOKEN =
 const PARENTHESIZED_YEAR =
   /(?:\(|\[)\s*((?:18[89]\d|19\d{2}|20\d{2}))\s*(?:\)|\])/g;
 const RELEASE_METADATA =
-  /\b(?:480p|576p|720p|1080p|1440p|2160p|4320p|4k|8k|blu[\s._-]?ray|web[\s._-]?(?:dl|rip)|hdtv|dvdrip|brrip|bdrip|hdrip|remux|x26[45]|h\.?26[45]|hevc|av1|hdr10?|proper|repack|limited|internal|aac|ac3|eac3|mp3|dts|ddp\d*)\b/i;
+  /\b(?:480p|576p|720p|1080p|1440p|2160p|4320p|4k|8k|uhd|blu[\s._-]?ray|web[\s._-]?(?:dl|rip)|hdtv|dvdrip|brrip|bdrip|hdrip|remux|x26[45]|h\.?26[45]|hevc|av1|hdr10?|10bit|proper|repack|limited|internal|aac|ac3|eac3|mp3|dts|ddp\d*|ita|italian|eng|multi|dual|subs?|subita|dubbed|extended|remastered|unrated|director'?s[\s._-]?cut)\b/i;
 
 /**
  * Explains why a parsed filename should be reviewed before matching.
@@ -66,10 +66,13 @@ export function parseMovieFilename(input: string): ParsedMovieName | null {
   const distinctYears = new Set(candidates.map(({ year }) => year));
   const selectedYear = distinctYears.size === 1 ? candidates[0] : undefined;
   const ambiguous = distinctYears.size > 1;
+  const metadataStart = releaseMetadataStart(stem);
+  const yearStart =
+    selectedYear?.start ?? (ambiguous ? candidates[0]?.start : undefined);
   const titleEnd =
-    selectedYear?.start ??
-    (ambiguous ? candidates[0]?.start : undefined) ??
-    releaseMetadataStart(stem);
+    yearStart !== undefined && metadataStart !== undefined
+      ? Math.min(yearStart, metadataStart)
+      : (yearStart ?? metadataStart);
   const title = normalizeFilenameTitle(stem.slice(0, titleEnd ?? stem.length));
 
   if (!title) {
@@ -123,7 +126,8 @@ function findParenthesizedYears(stem: string): YearOccurrence[] {
 }
 
 function releaseMetadataStart(stem: string): number | undefined {
-  return RELEASE_METADATA.exec(stem)?.index;
+  const index = RELEASE_METADATA.exec(stem)?.index;
+  return index === undefined || index === 0 ? undefined : index;
 }
 
 function normalizeFilenameTitle(value: string): string {

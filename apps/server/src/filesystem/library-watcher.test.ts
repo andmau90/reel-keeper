@@ -63,6 +63,65 @@ async function createFixture(
 }
 
 describe('LibraryWatcher', () => {
+  it('keeps items when scans are empty until repeatedly confirmed', async () => {
+    const fixture = await createFixture();
+    const video = join(fixture.libraryRoot, 'Amber.Coast.2004.mkv');
+    try {
+      await writeFile(video, 'video bytes');
+      await fixture.watcher.pollOnce();
+      await rm(video);
+
+      for (let scan = 0; scan < 2; scan += 1) {
+        fixture.advanceClock();
+        await fixture.watcher.pollOnce();
+        expect(listInboxItems(fixture.database)[0]?.status).not.toBe('missing');
+      }
+      expect(fixture.errors).toHaveLength(2);
+
+      fixture.advanceClock();
+      await fixture.watcher.pollOnce();
+      expect(listInboxItems(fixture.database)[0]?.status).toBe('missing');
+    } finally {
+      await fixture.watcher.stop();
+      fixture.database.close();
+      await rm(fixture.temporaryDirectory, { recursive: true, force: true });
+    }
+  });
+
+  it('does not automatically accept tied top candidates', async () => {
+    const accept = vi.fn(async () => undefined);
+    const fixture = await createFixture(undefined, accept);
+    try {
+      await writeFile(
+        join(fixture.libraryRoot, 'Amber.Coast.2004.mkv'),
+        'video bytes',
+      );
+      await fixture.watcher.pollOnce();
+      await fixture.watcher.waitForIdle();
+      const item = listInboxItems(fixture.database)[0]!;
+      const candidate = (id: number) => ({
+        candidate: { id, title: 'Amber Coast', year: 2004 },
+        titleScore: 100,
+        score: 100,
+        yearMatch: 'exact',
+      });
+      fixture.database
+        .prepare(
+          "UPDATE inbox_items SET status = 'candidates_found', candidates = ? WHERE id = ?",
+        )
+        .run(JSON.stringify([candidate(1), candidate(2)]), item.id);
+
+      await fixture.watcher.pollOnce();
+      await fixture.watcher.waitForIdle();
+
+      expect(accept).not.toHaveBeenCalled();
+    } finally {
+      await fixture.watcher.stop();
+      fixture.database.close();
+      await rm(fixture.temporaryDirectory, { recursive: true, force: true });
+    }
+  });
+
   it('records nested TV and movie paths without a three-segment limit', async () => {
     const fixture = await createFixture();
     const nestedDirectory = join(
@@ -220,20 +279,40 @@ describe('LibraryWatcher', () => {
     const folder = join(fixture.libraryRoot, 'Amber Coast (2004)');
     try {
       await mkdir(folder);
-      await writeFile(join(folder, 'Amber.Coast.2004.mkv'), 'video bytes');
+      await writeFile(join(folder, 'Amber Coast (2004).mkv'), 'video bytes');
+      await writeFile(join(folder, 'Amber Coast (2004).nfo'), '<movie />');
 
       await fixture.watcher.pollOnce();
       await fixture.watcher.waitForIdle();
 
       expect(listInboxItems(fixture.database)).toMatchObject([
         {
-          sourcePath: 'Amber Coast (2004)/Amber.Coast.2004.mkv',
+          sourcePath: 'Amber Coast (2004)/Amber Coast (2004).mkv',
           status: 'organized',
           accepted: false,
           candidates: [],
         },
       ]);
       expect(fixture.requests).toEqual([]);
+    } finally {
+      await fixture.watcher.stop();
+      fixture.database.close();
+      await rm(fixture.temporaryDirectory, { recursive: true, force: true });
+    }
+  });
+
+  it('observes a single-video folder with release-style names for recognition', async () => {
+    const fixture = await createFixture();
+    const folder = join(fixture.libraryRoot, 'Amber.Coast.2004.1080p-GRP');
+    try {
+      await mkdir(folder);
+      await writeFile(join(folder, 'Amber.Coast.2004.mkv'), 'video bytes');
+
+      await fixture.watcher.pollOnce();
+
+      expect(listInboxItems(fixture.database)).toMatchObject([
+        { status: 'observing' },
+      ]);
     } finally {
       await fixture.watcher.stop();
       fixture.database.close();

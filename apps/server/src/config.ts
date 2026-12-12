@@ -19,7 +19,11 @@ export interface ServerConfig {
   watcherStablePolls: number;
   /** Enables the explicitly approved removal of a whole movie. */
   movieDeletionEnabled: boolean;
+  /** Password required by HTTP Basic authentication, when configured. */
+  accessPassword: string | undefined;
 }
+
+const LOOPBACK_HOST = /^(?:localhost|127(?:\.\d{1,3}){3}|\[?::1\]?)$/i;
 
 /**
  * Reads required paths and prevents application data from entering the library.
@@ -68,6 +72,25 @@ export function loadServerConfig(
   if (/[\\/\s]/.test(listenHost)) {
     throw new Error('REELKEEPER_HOST must be a hostname or IP address.');
   }
+  const accessPassword =
+    environment.REELKEEPER_ACCESS_PASSWORD?.trim() || undefined;
+  if (accessPassword !== undefined && accessPassword.length < 8) {
+    throw new Error(
+      'REELKEEPER_ACCESS_PASSWORD must have 8 or more characters.',
+    );
+  }
+  if (!LOOPBACK_HOST.test(listenHost)) {
+    if (environment.REELKEEPER_ALLOW_REMOTE?.trim() !== 'true') {
+      throw new Error(
+        'REELKEEPER_HOST must be a loopback address unless REELKEEPER_ALLOW_REMOTE=true.',
+      );
+    }
+    if (accessPassword === undefined) {
+      throw new Error(
+        'REELKEEPER_ACCESS_PASSWORD is required when the server is reachable remotely.',
+      );
+    }
+  }
   const listenPort = readPositiveInteger(
     environment.REELKEEPER_PORT,
     3000,
@@ -99,6 +122,7 @@ export function loadServerConfig(
     watcherPollIntervalMs,
     watcherStablePolls: Math.ceil(stabilitySeconds / pollIntervalSeconds),
     movieDeletionEnabled: movieDeletion === 'true',
+    accessPassword,
   };
 }
 

@@ -7,6 +7,7 @@ interface CandidateCardProps {
   result: ApiInboxItem['candidates'][number];
   rank: number;
   isAccepted: boolean;
+  canReorganize: boolean;
   canAccept: boolean;
   acceptingCandidateId: number | null;
   onAccept: (tmdbId: number) => void;
@@ -16,6 +17,7 @@ export const CandidateCard = ({
   result,
   rank,
   isAccepted,
+  canReorganize,
   canAccept,
   acceptingCandidateId,
   onAccept,
@@ -52,7 +54,7 @@ export const CandidateCard = ({
         <span style={{ width: `${result.score}%` }} />
       </span>
     </div>
-    {isAccepted ? (
+    {isAccepted && !canReorganize ? (
       <Badge tone="success">Accettato</Badge>
     ) : (
       <Button
@@ -65,7 +67,9 @@ export const CandidateCard = ({
       >
         {acceptingCandidateId === result.candidate.id
           ? 'Applicazione…'
-          : 'Accetta'}
+          : isAccepted
+            ? 'Organizza'
+            : 'Accetta'}
       </Button>
     )}
   </article>

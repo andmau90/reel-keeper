@@ -32,6 +32,13 @@ import { OperationExecutor } from './operation-executor.js';
 
 export class EpisodeReviewError extends Error {
   override name = 'EpisodeReviewError';
+
+  constructor(
+    message: string,
+    readonly code?: 'destination_exists',
+  ) {
+    super(message);
+  }
 }
 
 /**
@@ -311,6 +318,9 @@ export class MovieMetadataWriter {
     if (plan.status === 'review')
       throw new EpisodeReviewError(
         `TV episode placement requires review: ${plan.reviewReason}.`,
+        plan.reviewReason === 'destination_exists'
+          ? 'destination_exists'
+          : undefined,
       );
     const targetVideo = organize ? placement.videoPath : request.videoPath;
     const targetStem = targetVideo.slice(0, -extname(targetVideo).length);

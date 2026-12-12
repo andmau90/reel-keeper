@@ -17,7 +17,7 @@ const EPISODE_TOKEN =
 export function parseEpisodeFilename(input: string): ParsedEpisodeName | null {
   const segments = input.replaceAll('\\', '/').split('/');
   const filename = segments.at(-1) ?? '';
-  let match = EPISODE_TOKEN.exec(filename);
+  const match = EPISODE_TOKEN.exec(filename);
   let numbering: ParsedEpisodeName['numbering'] = 'season_episode';
   let date: string | undefined;
   let absoluteEpisode: number | undefined;
@@ -32,11 +32,11 @@ export function parseEpisodeFilename(input: string): ParsedEpisodeName | null {
       matchIndex = dateMatch.index;
     } else {
       const absoluteMatch =
-        /(?:^|[\s._-])(?:episode[\s._-]*|e)(\d{1,4})(?=$|[\s._-])/i.exec(
+        /(?:^|[\s._-])(?:episode[\s._-]*(\d{1,4})|e(\d{2,4}))(?=$|[\s._-])/i.exec(
           filename,
         );
       if (absoluteMatch) {
-        absoluteEpisode = Number(absoluteMatch[1]);
+        absoluteEpisode = Number(absoluteMatch[1] ?? absoluteMatch[2]);
         numbering = 'absolute';
         matchIndex = absoluteMatch.index;
       }

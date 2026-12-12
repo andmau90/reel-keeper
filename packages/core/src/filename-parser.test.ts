@@ -103,4 +103,31 @@ describe('parseMovieFilename', () => {
       });
     },
   );
+
+  it.each(['ITA', 'iTALiAN', 'MULTI', 'Extended', 'ITA.ENG.1080p'])(
+    'does not include the %s release tag in a title without a year',
+    (tag) => {
+      expect(parseMovieFilename(`Il Padrino ${tag}.mkv`)).toMatchObject({
+        title: 'Il Padrino',
+        year: null,
+        reviewReason: 'missing_year',
+      });
+    },
+  );
+
+  it('stops the title at release tags that precede the year', () => {
+    expect(parseMovieFilename('Amber Coast 1080p BluRay 2004.mkv')).toEqual({
+      title: 'Amber Coast',
+      year: 2004,
+      extension: 'mkv',
+      reviewReason: null,
+    });
+  });
+
+  it('keeps a title that begins with a release-like word', () => {
+    expect(parseMovieFilename('Extended Family 2010.mkv')).toMatchObject({
+      title: 'Extended Family',
+      year: 2010,
+    });
+  });
 });
