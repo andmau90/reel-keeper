@@ -29,6 +29,9 @@ start() {
   set -a
   . "$ENV_FILE"
   set +a
+  if [ -f "$VAR/autostart" ]; then
+    REELKEEPER_AUTOSTART=$(cat "$VAR/autostart")
+  fi
   case "${REELKEEPER_AUTOSTART:-true}" in
     true) ;;
     false)
@@ -42,8 +45,7 @@ start() {
   export REELKEEPER_HOST=127.0.0.1
   export REELKEEPER_PORT=3000
   export REELKEEPER_SPK_WEB_PORT=3001
-  : "${MOVIE_LIBRARY_ROOT:?Set MOVIE_LIBRARY_ROOT in the private configuration}"
-  : "${TMDB_ACCESS_TOKEN:?Set TMDB_ACCESS_TOKEN in the private configuration}"
+  export REELKEEPER_SPK_VAR="$VAR"
   [ -x "$NODE" ] || { echo "Install the DSM Node.js v22 package." >&2; return 1; }
   cd "$TARGET/app"
   "$NODE" "$TARGET/app/launcher.mjs" >>"$LOG" 2>&1 &

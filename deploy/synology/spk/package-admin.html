@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="it">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>ReelKeeper - amministrazione DSM</title>
+  </head>
+  <body>
+    <h1>Amministrazione ReelKeeper</h1>
+    <p>
+      Accesso non autenticato: chi raggiunge questa pagina può modificare la
+      configurazione e consultare i log.
+    </p>
+    <p><a href="/">Apri la videoteca</a></p>
+    <p id="status" role="status"></p>
+    <form id="settings">
+      <p>
+        <label>Percorso della videoteca <input id="library" required /></label>
+      </p>
+      <p>
+        <label
+          >Token TMDB (lascia vuoto per mantenere quello attuale)
+          <input id="token" type="password" autocomplete="off"
+        /></label>
+      </p>
+      <p>
+        <label
+          ><input id="autostart" type="checkbox" /> Avvio automatico al riavvio
+          del NAS</label
+        >
+      </p>
+      <button type="submit">Salva e riavvia il servizio</button>
+    </form>
+    <h2>Log del servizio e delle migrazioni</h2>
+    <button id="refresh" type="button">Aggiorna log</button>
+    <pre id="log"></pre>
+    <script>
+      const status = document.getElementById('status');
+      async function load() {
+        const response = await fetch('/package-admin/api');
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error);
+        document.getElementById('library').value = data.libraryRoot;
+        document.getElementById('autostart').checked = data.autostart;
+        status.textContent = `Servizio: ${data.status}. Token ${data.tokenConfigured ? 'configurato' : 'mancante'}.`;
+      }
+      async function logs() {
+        const response = await fetch('/package-admin/api/log');
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error);
+        document.getElementById('log').textContent = data.log;
+      }
+      function show(error) {
+        status.textContent = error.message;
+      }
+      document
+        .getElementById('settings')
+        .addEventListener('submit', async (event) => {
+          event.preventDefault();
+          if (!confirm('Salvare le impostazioni e riavviare il servizio?'))
+            return;
+          try {
+            const response = await fetch('/package-admin/api', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                approved: true,
+                libraryRoot: document.getElementById('library').value,
+                token: document.getElementById('token').value,
+                autostart: document.getElementById('autostart').checked,
+              }),
+            });
+            const data = await response.json();
+            if (!response.ok) throw new Error(data.error);
+            document.getElementById('token').value = '';
+            await load();
+          } catch (error) {
+            show(error);
+          }
+        });
+      document
+        .getElementById('refresh')
+        .addEventListener('click', () => logs().catch(show));
+      load().catch(show);
+      logs().catch(show);
+    </script>
+  </body>
+</html>

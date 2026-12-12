@@ -21,6 +21,91 @@ async function freePort() {
 }
 
 describe('Synology package launcher', () => {
+  it('starts administration without configuration and saves initial settings', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'reelkeeper-spk-setup-'));
+    let child;
+    let backendPort;
+    try {
+      await mkdir(join(dir, 'web'), { recursive: true });
+      await mkdir(join(dir, 'data'));
+      await mkdir(join(dir, 'library'));
+      await mkdir(join(dir, 'apps', 'server', 'dist'), { recursive: true });
+      await writeFile(join(dir, 'web', 'index.html'), 'test');
+      await writeFile(
+        join(dir, 'apps', 'server', 'dist', 'supervisor.js'),
+        `const http = require('node:http');
+         const server = http.createServer((req, res) => {
+           res.end('ok');
+           if (req.url === '/shutdown') server.close();
+         });
+         server.listen(Number(process.env.REELKEEPER_PORT), '127.0.0.1');`,
+      );
+      for (const name of [
+        'launcher.mjs',
+        'package-admin.mjs',
+        'package-admin.html',
+      ]) {
+        await writeFile(
+          join(dir, name),
+          await readFile(resolve('deploy/synology/spk', name)),
+        );
+      }
+      backendPort = await freePort();
+      let webPort = await freePort();
+      while (webPort === backendPort) webPort = await freePort();
+      child = spawn(process.execPath, [join(dir, 'launcher.mjs')], {
+        env: {
+          ...process.env,
+          MOVIE_LIBRARY_ROOT: '',
+          TMDB_ACCESS_TOKEN: '',
+          REELKEEPER_PORT: String(backendPort),
+          REELKEEPER_SPK_WEB_PORT: String(webPort),
+          REELKEEPER_SPK_VAR: dir,
+          REELKEEPER_DATA_DIR: join(dir, 'data'),
+        },
+        stdio: 'pipe',
+      });
+      const base = `http://127.0.0.1:${webPort}`;
+      let ready = false;
+      for (let attempt = 0; attempt < 50; attempt++) {
+        try {
+          const response = await fetch(`${base}/package-admin/api`);
+          expect((await response.json()).status).toBe('configuration_required');
+          ready = true;
+          break;
+        } catch {
+          await delay(50);
+        }
+      }
+      expect(ready).toBe(true);
+      const response = await fetch(`${base}/package-admin/api`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Origin: base },
+        body: JSON.stringify({
+          approved: true,
+          libraryRoot: join(dir, 'library'),
+          token: 'initial-test-token',
+          autostart: true,
+        }),
+      });
+      expect(response.status).toBe(200);
+      expect((await response.json()).status).toBe('running');
+      expect((await fetch(`${base}/api/health`)).status).toBe(200);
+    } finally {
+      if (child && child.exitCode === null && child.signalCode === null) {
+        const exited = once(child, 'exit');
+        try {
+          await fetch(`http://127.0.0.1:${backendPort}/shutdown`);
+        } catch {
+          // The backend may not have started.
+        }
+        child.kill('SIGTERM');
+        await exited;
+      }
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it('serves UI, proxies API and blocks private files', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'reelkeeper-spk-test-'));
     let child;
@@ -49,6 +134,21 @@ describe('Synology package launcher', () => {
         join(dir, 'launcher.mjs'),
         await readFile(resolve('deploy/synology/spk/launcher.mjs')),
       );
+      await writeFile(
+        join(dir, 'package-admin.mjs'),
+        await readFile(resolve('deploy/synology/spk/package-admin.mjs')),
+      );
+      await writeFile(
+        join(dir, 'package-admin.html'),
+        await readFile(resolve('deploy/synology/spk/package-admin.html')),
+      );
+      await mkdir(join(dir, 'data'));
+      await mkdir(join(dir, 'library'));
+      await mkdir(join(dir, 'logs'));
+      await writeFile(
+        join(dir, 'logs', 'reelkeeper.log'),
+        'migration 009\nprivate-test-token',
+      );
       backendPort = await freePort();
       let webPort = await freePort();
       while (webPort === backendPort) webPort = await freePort();
@@ -57,6 +157,10 @@ describe('Synology package launcher', () => {
           ...process.env,
           REELKEEPER_PORT: String(backendPort),
           REELKEEPER_SPK_WEB_PORT: String(webPort),
+          REELKEEPER_SPK_VAR: dir,
+          REELKEEPER_DATA_DIR: join(dir, 'data'),
+          MOVIE_LIBRARY_ROOT: join(dir, 'library'),
+          TMDB_ACCESS_TOKEN: 'private-test-token',
         },
         stdio: 'pipe',
       });
@@ -86,14 +190,58 @@ describe('Synology package launcher', () => {
       expect((await fetch(`${base}/.env`)).status).toBe(400);
       expect((await fetch(`${base}/%2e%2e%2fsecret.txt`)).status).toBe(400);
       expect((await fetch(`${base}/reelkeeper.env`)).status).toBe(404);
+      const settings = await (await fetch(`${base}/package-admin/api`)).json();
+      expect(settings).toMatchObject({
+        libraryRoot: join(dir, 'library'),
+        tokenConfigured: true,
+        autostart: true,
+      });
+      expect(JSON.stringify(settings)).not.toContain('private-test-token');
+      const logs = await (await fetch(`${base}/package-admin/api/log`)).json();
+      expect(logs.log).toContain('migration 009');
+      expect(logs.log).not.toContain('private-test-token');
+      expect(
+        (
+          await fetch(`${base}/package-admin/api`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Origin: 'http://example.invalid',
+            },
+            body: '{}',
+          })
+        ).status,
+      ).toBe(403);
+      const saved = await fetch(`${base}/package-admin/api`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: base,
+        },
+        body: JSON.stringify({
+          approved: true,
+          libraryRoot: join(dir, 'library'),
+          token: '',
+          autostart: false,
+        }),
+      });
+      expect(saved.status).toBe(200);
+      expect(
+        (await (await fetch(`${base}/package-admin/api`)).json()).autostart,
+      ).toBe(false);
+      const config = await readFile(join(dir, 'package-settings.json'), 'utf8');
+      expect(JSON.parse(config).token).toBe('private-test-token');
+      expect(await readFile(join(dir, 'autostart'), 'utf8')).toBe('false\n');
+      expect((await fetch(`${base}/package-settings.json`)).status).toBe(404);
     } finally {
       if (child && child.exitCode === null && child.signalCode === null) {
         const exited = once(child, 'exit');
         try {
           await fetch(`http://127.0.0.1:${backendPort}/shutdown`);
         } catch {
-          child.kill('SIGTERM');
+          // The backend may already have exited.
         }
+        child.kill('SIGTERM');
         await exited;
       }
       await rm(dir, { recursive: true, force: true });

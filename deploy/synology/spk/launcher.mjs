@@ -1,10 +1,13 @@
 import { spawn } from 'node:child_process';
 import process from 'node:process';
 import console from 'node:console';
+import { setTimeout, clearTimeout } from 'node:timers';
+import { setTimeout as delay } from 'node:timers/promises';
 import { createServer, request as httpRequest } from 'node:http';
 import { readFile, realpath, stat } from 'node:fs/promises';
 import { dirname, extname, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createAdminHandler, loadPackageSettings } from './package-admin.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const webRoot = await realpath(resolve(root, 'web'));
@@ -28,17 +31,111 @@ const types = {
   '.woff2': 'font/woff2',
 };
 
-const backend = spawn(
-  process.execPath,
-  [resolve(root, 'apps/server/dist/supervisor.js')],
-  {
-    env: process.env,
-    stdio: 'inherit',
-  },
-);
+let backend;
+let backendStatus = 'stopped';
+let stopping = false;
+let restarting = false;
+async function startBackend() {
+  const settings = await loadPackageSettings();
+  const env = {
+    ...process.env,
+    MOVIE_LIBRARY_ROOT: settings.libraryRoot || process.env.MOVIE_LIBRARY_ROOT,
+    TMDB_ACCESS_TOKEN: settings.token || process.env.TMDB_ACCESS_TOKEN,
+  };
+  if (!env.MOVIE_LIBRARY_ROOT || !env.TMDB_ACCESS_TOKEN) {
+    backendStatus = 'configuration_required';
+    return;
+  }
+  backendStatus = 'starting';
+  const child = spawn(
+    process.execPath,
+    [resolve(root, 'apps/server/dist/supervisor.js')],
+    { env, stdio: 'inherit' },
+  );
+  backend = child;
+  child.once('error', (error) => {
+    console.error('Unable to start backend:', error.message);
+    backendStatus = 'error';
+  });
+  child.once('exit', (code, signal) => {
+    if (backend === child) backend = undefined;
+    if (!stopping && !restarting) {
+      console.error(`Backend exited (${code ?? signal}).`);
+      backendStatus = 'error';
+    }
+  });
+  for (let attempt = 0; attempt < 50; attempt++) {
+    if (
+      backend !== child ||
+      child.exitCode !== null ||
+      child.signalCode !== null
+    ) {
+      backendStatus = 'error';
+      return;
+    }
+    const healthy = await new Promise((done) => {
+      const request = httpRequest(
+        {
+          host: '127.0.0.1',
+          port: backendPort,
+          path: '/api/health',
+          timeout: 500,
+        },
+        (response) => {
+          response.resume();
+          done(response.statusCode === 200);
+        },
+      );
+      request.on('timeout', () => request.destroy());
+      request.on('error', () => done(false));
+      request.end();
+    });
+    if (healthy) {
+      backendStatus = 'running';
+      return;
+    }
+    await delay(200);
+  }
+  backendStatus = 'error';
+  console.error('Backend did not become ready; inspect its logs.');
+}
+async function restartBackend() {
+  restarting = true;
+  try {
+    if (backend) {
+      const current = backend;
+      await new Promise((done, reject) => {
+        const timer = setTimeout(
+          () => reject(new Error('Backend shutdown timed out.')),
+          30000,
+        );
+        current.once('exit', () => {
+          clearTimeout(timer);
+          done();
+        });
+        if (!current.kill('SIGTERM')) {
+          clearTimeout(timer);
+          reject(new Error('Unable to stop backend.'));
+        }
+      });
+    }
+    await startBackend();
+  } finally {
+    restarting = false;
+  }
+}
+const admin = createAdminHandler({
+  getStatus: () => backendStatus,
+  restartBackend,
+});
+await startBackend();
 
 const server = createServer(async (req, res) => {
   const rawPath = (req.url ?? '/').split('?')[0];
+  if (rawPath === '/package-admin' || rawPath.startsWith('/package-admin/')) {
+    await admin(req, res);
+    return;
+  }
   if (rawPath === '/api' || rawPath.startsWith('/api/')) {
     const proxy = httpRequest(
       {
@@ -107,28 +204,15 @@ const server = createServer(async (req, res) => {
   }
 });
 
-let stopping = false;
 function shutdown() {
   if (stopping) return;
   stopping = true;
   server.close();
   server.closeAllConnections();
-  backend.kill('SIGTERM');
+  backend?.kill('SIGTERM');
 }
 process.on('SIGTERM', shutdown);
 process.on('SIGINT', shutdown);
-backend.on('error', (error) => {
-  console.error('Unable to start backend:', error);
-  process.exitCode = 1;
-  shutdown();
-});
-backend.on('exit', (code, signal) => {
-  if (!stopping) {
-    console.error(`Backend exited (${code ?? signal}).`);
-    process.exitCode = 1;
-    shutdown();
-  }
-});
 server.on('error', (error) => {
   console.error('Web server failed:', error);
   process.exitCode = 1;

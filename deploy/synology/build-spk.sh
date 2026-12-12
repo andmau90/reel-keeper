@@ -35,6 +35,7 @@ cp packages/shared/package.json "$APP/packages/shared/"
 cp -R packages/shared/dist "$APP/packages/shared/"
 cp -R apps/web/dist "$APP/web"
 cp deploy/synology/spk/launcher.mjs "$APP/launcher.mjs"
+cp deploy/synology/spk/package-admin.mjs deploy/synology/spk/package-admin.html "$APP/"
 
 (
   cd "$APP"

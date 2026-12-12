@@ -17,9 +17,11 @@
       >
     </p>
     <p>
-      Avvio, arresto e stato del servizio si gestiscono nel Centro pacchetti
-      DSM. Impostazioni riservate e log sono nella directory privata del
-      pacchetto, non in questa pagina.
+      <a id="admin" target="_blank" rel="noopener">Amministrazione e log</a>
+    </p>
+    <p>
+      Avvio e arresto si gestiscono nel Centro pacchetti DSM; configurazione,
+      avvio automatico e log sono disponibili dal collegamento amministrativo.
     </p>
     <script>
       const url = new URL(location.href);
@@ -29,6 +31,8 @@
       url.search = '';
       url.hash = '';
       document.getElementById('open').href = url.href;
+      url.pathname = '/package-admin';
+      document.getElementById('admin').href = url.href;
     </script>
   </body>
 </html>

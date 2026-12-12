@@ -17,10 +17,11 @@ ReelKeeper enables automatic acceptance for scores strictly greater than 90%
 by default; this can write metadata and move files. Disable automatic writes in
 the application before using a real library if that behavior is not wanted.
 
-The private environment file and logs are outside the web root, under the
-DSM package's `var` directory. They are not served by the web gateway.
-Application settings may still be changed through the existing unauthenticated
-API. The TMDB token is never returned by the settings API.
+The private environment file, package settings, and logs are outside the web
+root, under the DSM package's `var` directory. The administration API allows
+anyone who can reach the app to change settings and view recent logs. The TMDB
+token is never returned by the settings API; known current token values are
+redacted from log output.
 
 ## Build
 
@@ -41,10 +42,12 @@ Windows or non-ARM64 Linux. The resulting package is unsigned.
 ## Install and configure
 
 Install Node.js v22 from Package Center first. Install the SPK manually through
-Package Center. Edit the package's private
-`/var/packages/ReelKeeper/var/reelkeeper.env` as a DSM administrator, setting
-`MOVIE_LIBRARY_ROOT` and `TMDB_ACCESS_TOKEN`; retain owner-only permissions.
-This file is shell syntax and must only be editable by trusted administrators.
+Package Center. Open ReelKeeper administration from the DSM shortcut and
+provide `MOVIE_LIBRARY_ROOT` and the TMDB token. The administration page works
+even before the backend has been configured; it saves settings outside the
+public web directory and restarts the backend. The legacy package environment
+file `/var/packages/ReelKeeper/var/reelkeeper.env` remains available to trusted
+administrators and must not be writable by other users.
 Grant the ReelKeeper system internal user read/write permissions to the intended
 library in DSM. Choose a dedicated test library first.
 
@@ -56,11 +59,13 @@ explicitly during uninstall, but DSM may remove package-owned data; back it up
 before uninstalling or upgrading. Existing installations and data are not
 automatically imported.
 
-The DSM shortcut opens an information page with a link to port 3001. Changing
-the shortcut's visibility does not restrict that port. The package does **not**
-yet offer DSM controls for individual environment values, logs, or autostart.
-To disable automatic start on boot, set `REELKEEPER_AUTOSTART='false'` in the
-private environment file; manual starts through Package Center remain enabled.
-Use DSM Package Center for service lifecycle and inspect the protected file and
-logs as an administrator. Verify startup after reboot on a test NAS before
-relying on it.
+The DSM shortcut opens an information page linking to the application and its
+administration page on port 3001. Changing the shortcut's visibility does not
+restrict that port. The administration page changes the library root, TMDB
+token and autostart, shows backend status and recent logs, and requests explicit
+confirmation before saving and restarting the backend. Other existing server
+settings remain in ReelKeeper's Settings page or the private environment file.
+Saved ReelKeeper runtime overrides can take precedence over environment values;
+changing an already populated library is subject to the existing database-root
+binding. Start or stop the whole package through Package Center. Verify startup
+after reboot on a test NAS before relying on it.
