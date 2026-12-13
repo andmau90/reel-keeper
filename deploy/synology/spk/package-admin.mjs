@@ -55,7 +55,9 @@ export async function loadPackageSettings() {
     !settings ||
     typeof settings !== 'object' ||
     typeof settings.libraryRoot !== 'string' ||
-    typeof settings.token !== 'string'
+    typeof settings.token !== 'string' ||
+    (settings.tvLibraryRoot !== undefined &&
+      typeof settings.tvLibraryRoot !== 'string')
   ) {
     throw new Error('Invalid private package settings.');
   }
@@ -127,15 +129,62 @@ async function saveSettings(body) {
       'Non è possibile cambiare videoteca con un database esistente.',
     );
   }
+  const tvInput =
+    body.tvLibraryRoot === undefined
+      ? (previous.tvLibraryRoot ?? process.env.TV_LIBRARY_ROOT ?? '')
+      : body.tvLibraryRoot;
+  if (typeof tvInput !== 'string') throw new Error('Impostazioni non valide.');
+  let tvLibraryRoot = tvInput.trim();
+  if (tvLibraryRoot) {
+    if (!isAbsolute(tvLibraryRoot)) {
+      throw new Error('Percorso della libreria serie TV non valido.');
+    }
+    const tvCanonical = await realpath(tvLibraryRoot);
+    if (
+      !(await stat(tvCanonical)).isDirectory() ||
+      tvCanonical !== resolve(tvLibraryRoot)
+    ) {
+      throw new Error(
+        'La libreria serie TV deve essere una directory esistente senza link simbolici.',
+      );
+    }
+    if (tvCanonical === canonical) {
+      tvLibraryRoot = '';
+    } else if (
+      within(tvCanonical, canonical) ||
+      within(canonical, tvCanonical) ||
+      within(tvCanonical, data) ||
+      within(data, tvCanonical)
+    ) {
+      throw new Error(
+        'Le librerie film, serie TV e i dati devono essere separati.',
+      );
+    }
+  }
+  const previousTvRoot =
+    previous.tvLibraryRoot ?? process.env.TV_LIBRARY_ROOT ?? '';
+  if (
+    previousTvRoot &&
+    resolve(previousTvRoot) !== resolve(tvLibraryRoot) &&
+    (await exists(resolve(data, 'tv', 'reelkeeper.sqlite')))
+  ) {
+    throw new Error(
+      'Non è possibile cambiare la libreria serie TV con un database esistente.',
+    );
+  }
   const token =
     body.token || previous.token || process.env.TMDB_ACCESS_TOKEN || '';
   if (!token) throw new Error('Inserire il token TMDB.');
   const temp = `${configPath}.${randomUUID()}.tmp`;
   try {
-    await writeFile(temp, JSON.stringify({ libraryRoot, token }), {
-      flag: 'wx',
-      mode: 0o600,
-    });
+    await writeFile(
+      temp,
+      JSON.stringify({ libraryRoot, tvLibraryRoot, token }),
+      {
+        flag: 'wx',
+        mode: 0o600,
+      },
+    );
     await rename(temp, configPath);
   } finally {
     await rm(temp, { force: true });
@@ -158,6 +207,8 @@ export function createAdminHandler({ getStatus, restartBackend }) {
         return respond(res, 200, {
           libraryRoot:
             settings.libraryRoot || process.env.MOVIE_LIBRARY_ROOT || '',
+          tvLibraryRoot:
+            settings.tvLibraryRoot ?? process.env.TV_LIBRARY_ROOT ?? '',
           tokenConfigured: Boolean(
             settings.token || process.env.TMDB_ACCESS_TOKEN,
           ),

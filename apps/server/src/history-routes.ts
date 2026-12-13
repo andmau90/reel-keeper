@@ -1,4 +1,4 @@
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import {
   ApiErrorResponseSchema,
   ApiHistoryResponseSchema,
@@ -106,60 +106,79 @@ export function registerHistoryRoutes(
         }),
       );
     }
-
-    reply.hijack();
-    const response = reply.raw;
-    eventStreams.add(response);
-    response.writeHead(200, {
-      'Cache-Control': 'no-cache, no-transform',
-      Connection: 'keep-alive',
-      'Content-Type': 'text/event-stream; charset=utf-8',
-      'X-Accel-Buffering': 'no',
-    });
-
-    const send = (event: string, data: unknown) => {
-      if (!response.destroyed) {
-        response.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
-      }
-    };
-    const unsubscribe = options.inboxEvents.subscribe((item) => {
-      send('inbox.updated', toApiInboxItem(item));
-    });
-    const unsubscribeActivity = options.inboxEvents.subscribeActivity(
-      (activity) => {
-        send('activity.updated', activity);
+    const database = options.database;
+    return streamInboxEvents(
+      request,
+      reply,
+      {
+        inboxEvents: options.inboxEvents,
+        listItems: () => listInboxItems(database),
       },
+      eventStreams,
     );
-    const heartbeat = setInterval(() => {
-      if (!response.destroyed) {
-        response.write(': heartbeat\n\n');
-      }
-    }, 15_000);
-    let closed = false;
-    const cleanup = () => {
-      if (closed) {
-        return;
-      }
-      closed = true;
-      eventStreams.delete(response);
-      clearInterval(heartbeat);
-      unsubscribe();
-      unsubscribeActivity();
-      request.raw.off('close', cleanup);
-      response.off('close', cleanup);
-    };
-    request.raw.on('close', cleanup);
-    response.on('close', cleanup);
+  });
+  return eventStreams;
+}
 
-    send(
-      'inbox.snapshot',
-      ApiInboxListResponseSchema.parse({
-        items: listInboxItems(options.database).map(toApiInboxItem),
-      }),
-    );
-    send('activity.updated', options.inboxEvents.getActivity());
-    return reply;
+/** Streams inbox updates to one browser client as server-sent events. */
+export function streamInboxEvents(
+  request: FastifyRequest,
+  reply: FastifyReply,
+  source: {
+    inboxEvents: InboxEventBus;
+    listItems: () => ReturnType<typeof listInboxItems>;
+  },
+  eventStreams: Set<import('node:http').ServerResponse>,
+): FastifyReply {
+  const { inboxEvents, listItems } = source;
+  reply.hijack();
+  const response = reply.raw;
+  eventStreams.add(response);
+  response.writeHead(200, {
+    'Cache-Control': 'no-cache, no-transform',
+    Connection: 'keep-alive',
+    'Content-Type': 'text/event-stream; charset=utf-8',
+    'X-Accel-Buffering': 'no',
   });
 
-  return eventStreams;
+  const send = (event: string, data: unknown) => {
+    if (!response.destroyed) {
+      response.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    }
+  };
+  const unsubscribe = inboxEvents.subscribe((item) => {
+    send('inbox.updated', toApiInboxItem(item));
+  });
+  const unsubscribeActivity = inboxEvents.subscribeActivity((activity) => {
+    send('activity.updated', activity);
+  });
+  const heartbeat = setInterval(() => {
+    if (!response.destroyed) {
+      response.write(': heartbeat\n\n');
+    }
+  }, 15_000);
+  let closed = false;
+  const cleanup = () => {
+    if (closed) {
+      return;
+    }
+    closed = true;
+    eventStreams.delete(response);
+    clearInterval(heartbeat);
+    unsubscribe();
+    unsubscribeActivity();
+    request.raw.off('close', cleanup);
+    response.off('close', cleanup);
+  };
+  request.raw.on('close', cleanup);
+  response.on('close', cleanup);
+
+  send(
+    'inbox.snapshot',
+    ApiInboxListResponseSchema.parse({
+      items: listItems().map(toApiInboxItem),
+    }),
+  );
+  send('activity.updated', inboxEvents.getActivity());
+  return reply;
 }

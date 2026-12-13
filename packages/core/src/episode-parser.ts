@@ -11,7 +11,7 @@ export interface ParsedEpisodeName extends ParsedMovieName {
 }
 
 const EPISODE_TOKEN =
-  /(?:^|[\s._-])(?:s(\d{1,2})e(\d{1,3})|(\d{1,2})x(\d{1,3}))(?=$|[\s._-]|e\d)/i;
+  /(?:^|[\s._-])(?:s(\d{1,2})[\s._-]?e(\d{1,3})|(\d{1,2})x(\d{1,3}))(?=$|[\s._-]|e\d)/i;
 
 /** Detects season/episode tokens, falling back to the show folder for bare episode names. */
 export function parseEpisodeFilename(input: string): ParsedEpisodeName | null {

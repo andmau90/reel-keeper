@@ -9,6 +9,8 @@ export interface ServerConfig {
   dataDirectory: string;
   /** Root directory containing loose files and movie folders. */
   libraryRoot: string;
+  /** Separate root for TV series; undefined when series share libraryRoot. */
+  tvLibraryRoot: string | undefined;
   /** Network interface used by the server listener. */
   listenHost: string;
   /** TCP port used by the server listener. */
@@ -24,6 +26,14 @@ export interface ServerConfig {
 }
 
 const LOOPBACK_HOST = /^(?:localhost|127(?:\.\d{1,3}){3}|\[?::1\]?)$/i;
+
+const containsPath = (parent: string, child: string): boolean => {
+  const path = relative(parent, child);
+  return (
+    path === '' ||
+    (!path.startsWith(`..${sep}`) && path !== '..' && !isAbsolute(path))
+  );
+};
 
 /**
  * Reads required paths and prevents application data from entering the library.
@@ -56,6 +66,29 @@ export function loadServerConfig(
       !isAbsolute(relativeDataPath))
   ) {
     throw new Error('REELKEEPER_DATA_DIR must be outside MOVIE_LIBRARY_ROOT.');
+  }
+
+  const tvLibraryInput = environment.TV_LIBRARY_ROOT?.trim();
+  let tvLibraryRoot: string | undefined;
+  if (tvLibraryInput) {
+    const resolvedTvRoot = resolve(tvLibraryInput);
+    if (relative(resolvedLibraryRoot, resolvedTvRoot) !== '') {
+      if (
+        containsPath(resolvedLibraryRoot, resolvedTvRoot) ||
+        containsPath(resolvedTvRoot, resolvedLibraryRoot)
+      ) {
+        throw new Error(
+          'TV_LIBRARY_ROOT and MOVIE_LIBRARY_ROOT must be separate directories.',
+        );
+      }
+      if (
+        containsPath(resolvedTvRoot, resolvedDataDirectory) ||
+        containsPath(resolvedDataDirectory, resolvedTvRoot)
+      ) {
+        throw new Error('REELKEEPER_DATA_DIR must be outside TV_LIBRARY_ROOT.');
+      }
+      tvLibraryRoot = resolvedTvRoot;
+    }
   }
 
   const pollIntervalSeconds = readPositiveInteger(
@@ -117,6 +150,7 @@ export function loadServerConfig(
   return {
     dataDirectory: resolvedDataDirectory,
     libraryRoot: resolvedLibraryRoot,
+    tvLibraryRoot,
     listenHost,
     listenPort,
     watcherPollIntervalMs,

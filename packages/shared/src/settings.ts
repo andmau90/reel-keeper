@@ -2,11 +2,14 @@ import { z } from 'zod';
 
 const seconds = z.number().int().min(1).max(2_147_483);
 const libraryRoot = z.string().trim().min(1).max(4096);
+/** Empty or absent means that series share the movie library root. */
+const tvLibraryRoot = z.string().trim().max(4096);
 const accessToken = z.string().trim().min(1).max(4096).regex(/^\S+$/);
 
 /** Validates the editable server preferences without exposing credentials. */
 export const ServerSettingsValuesSchema = z.object({
   libraryRoot,
+  tvLibraryRoot: tvLibraryRoot.default(''),
   pollIntervalSeconds: seconds,
   stabilitySeconds: z.number().int().positive(),
   tmdbTokenConfigured: z.boolean(),
@@ -18,6 +21,7 @@ export const ServerSettingsValuesSchema = z.object({
 /** Validates explicit, restart-required server preference updates. */
 export const ApiSettingsUpdateRequestSchema = z.strictObject({
   libraryRoot,
+  tvLibraryRoot: tvLibraryRoot.optional(),
   pollIntervalSeconds: seconds,
   stabilitySeconds: seconds,
   tmdbAccessToken: accessToken.optional(),
@@ -35,6 +39,7 @@ export const ApiSettingsResponseSchema = z.object({
   restartRequired: z.boolean(),
   tokenChangePending: z.boolean(),
   canChangeLibrary: z.boolean(),
+  canChangeTvLibrary: z.boolean().default(true),
   dataDirectory: z.string(),
   listenHost: z.string(),
   listenPort: z.number().int().min(1).max(65535),

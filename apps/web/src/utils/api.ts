@@ -1,4 +1,8 @@
-import { ApiErrorResponseSchema } from '@reelkeeper/shared';
+import {
+  ApiErrorResponseSchema,
+  ApiInboxListResponseSchema,
+  type ApiInboxListResponse,
+} from '@reelkeeper/shared';
 
 interface ApiParser<T> {
   parse(value: unknown): T;
@@ -39,4 +43,21 @@ export const requestJson = async <T>(
     );
   }
   return schema.parse(body);
+};
+
+const INBOX_PAGE_SIZE = 100;
+
+/** Loads every inbox item; the API returns at most one page at a time. */
+export const requestInboxItems = async (): Promise<ApiInboxListResponse> => {
+  const first = await requestJson('/api/inbox', ApiInboxListResponseSchema);
+  const items = [...first.items];
+  let page = first;
+  while (page.items.length === INBOX_PAGE_SIZE) {
+    page = await requestJson(
+      `/api/inbox?limit=${INBOX_PAGE_SIZE}&offset=${items.length}`,
+      ApiInboxListResponseSchema,
+    );
+    items.push(...page.items);
+  }
+  return { items };
 };

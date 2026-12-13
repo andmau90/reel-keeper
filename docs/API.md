@@ -29,9 +29,11 @@ Response `200`:
 
 ### `GET /api/settings`
 
-Returns `active` and `saved` values for `libraryRoot`, `pollIntervalSeconds`,
+Returns `active` and `saved` values for `libraryRoot`, `tvLibraryRoot` (empty
+when series share the movie root), `pollIntervalSeconds`,
 `stabilitySeconds`, and the boolean `tmdbTokenConfigured`. Also returns
-`restartRequired`, `tokenChangePending`, `canChangeLibrary`, and the read-only
+`restartRequired`, `tokenChangePending`, `canChangeLibrary`,
+`canChangeTvLibrary`, and the read-only
 `dataDirectory`, `listenHost`, `listenPort`, and `restartAvailable`. Token values are never returned.
 Responses use `Cache-Control: no-store`.
 
@@ -42,6 +44,7 @@ Saves a complete set of editable preferences for the next server startup:
 ```json
 {
   "libraryRoot": "/volume1/video",
+  "tvLibraryRoot": "/volume1/series",
   "pollIntervalSeconds": 5,
   "stabilitySeconds": 15,
   "approved": true
@@ -56,6 +59,10 @@ without explicit approval are rejected with `400`.
 The root must be an existing absolute directory, not a symlink, and must not
 overlap the application data directory. Changing it is allowed only with an empty
 library database (no inbox, metadata, movie, or operation/history records).
+`tvLibraryRoot` is optional: an empty value or one equal to `libraryRoot` keeps
+movies and series in the single library. A separate TV root follows the same
+rules, must not contain or be contained by the movie root, and is bound to its
+own database under `REELKEEPER_DATA_DIR/tv`.
 Conflicts return `409`; inaccessible paths return `400`; persistence failures
 return `500`. Unconfigured settings endpoints return `503`.
 

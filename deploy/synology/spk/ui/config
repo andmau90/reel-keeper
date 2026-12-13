@@ -1,11 +1,22 @@
 {
-  ".url": {
-    "org.reelkeeper.App": {
-      "type": "url",
-      "icon": "images/app_{0}.png",
+  "reelkeeper.js": {
+    "SYNO.SDS.ReelKeeper.AppInstance": {
+      "type": "app",
       "title": "ReelKeeper",
       "desc": "Gestione della videoteca",
-      "url": "3rdparty/ReelKeeper/index.html"
+      "version": "0.1.0",
+      "icon": "images/app_{0}.png",
+      "allowMultiInstance": false,
+      "allUsers": false,
+      "grantPrivilege": "local",
+      "advanceGrantPrivilege": true,
+      "appWindow": "SYNO.SDS.ReelKeeper.AppWindow",
+      "depend": ["SYNO.SDS.ReelKeeper.AppWindow"]
+    },
+    "SYNO.SDS.ReelKeeper.AppWindow": {
+      "type": "lib",
+      "title": "ReelKeeper",
+      "icon": "images/app_{0}.png"
     }
   }
 }

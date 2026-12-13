@@ -1,12 +1,25 @@
+import { join } from 'node:path';
 import { acceptInboxCandidate, createServer } from './index.js';
+import { createMultiLibraryServer } from './multi-library.js';
 import { loadRuntimeSettings, ServerSettings } from './settings.js';
-import { openDatabase } from './db/connection.js';
+import { openDatabase, type SqliteDatabase } from './db/connection.js';
 import { SqliteTmdbSearchCache } from './db/tmdb-search-cache.js';
 import { MovieMetadataWriter } from './filesystem/metadata-writer.js';
 import { OperationExecutor } from './filesystem/operation-executor.js';
 import { LibraryWatcher } from './filesystem/library-watcher.js';
 import { InboxEventBus } from './inbox-events.js';
 import { TmdbClient } from './tmdb-client.js';
+
+/** Summarizes an error; DOMException would otherwise log every legacy constant. */
+function describeError(error: unknown): Record<string, unknown> {
+  if (!(error instanceof Error)) return { message: String(error) };
+  return {
+    name: error.name,
+    message: error.message,
+    ...('code' in error ? { code: error.code } : {}),
+    ...(error.cause ? { cause: describeError(error.cause) } : {}),
+  };
+}
 
 async function runServer(): Promise<void> {
   const runtime = loadRuntimeSettings();
@@ -16,7 +29,13 @@ async function runServer(): Promise<void> {
   }
 
   const database = openDatabase(config.dataDirectory);
-  let server: ReturnType<typeof createServer> | undefined;
+  const tvDatabase = config.tvLibraryRoot
+    ? openDatabase(join(config.dataDirectory, 'tv'))
+    : undefined;
+  let server:
+    | ReturnType<typeof createServer>
+    | ReturnType<typeof createMultiLibraryServer>
+    | undefined;
   let shutdownPromise: Promise<void> | undefined;
   const shutdown = (restart = false): Promise<void> => {
     if (!shutdownPromise) {
@@ -24,6 +43,7 @@ async function runServer(): Promise<void> {
         try {
           await server?.close();
           database.close();
+          tvDatabase?.close();
           process.exitCode = restart ? 75 : 0;
         } catch (error) {
           process.exitCode = 1;
@@ -36,80 +56,128 @@ async function runServer(): Promise<void> {
     return shutdownPromise;
   };
   try {
-    const settings = new ServerSettings(database, runtime);
+    const settings = new ServerSettings(database, runtime, tvDatabase);
     const inboxEvents = new InboxEventBus();
     const tmdb = new TmdbClient({
       accessToken,
       cache: new SqliteTmdbSearchCache(database),
     });
-    const operationExecutor = new OperationExecutor(
+    const buildLibrary = async (
+      libraryDatabase: SqliteDatabase,
+      libraryRoot: string,
+      dataDirectory: string,
+      label: string,
+    ) => {
+      const operationExecutor = new OperationExecutor(
+        libraryDatabase,
+        libraryRoot,
+        dataDirectory,
+      );
+      const recovery = await operationExecutor.reconcileInterruptedBatches();
+      if (recovery.recovered > 0 || recovery.partial > 0) {
+        console.warn(
+          `Operation recovery (${label}): ${recovery.recovered} recovered, ${recovery.partial} partial.`,
+        );
+      }
+      const metadataWriter = new MovieMetadataWriter(
+        libraryDatabase,
+        libraryRoot,
+        tmdb,
+        operationExecutor,
+      );
+      const watcher = new LibraryWatcher({
+        database: libraryDatabase,
+        inboxEvents,
+        libraryRoot,
+        provider: tmdb,
+        pollIntervalMs: config.watcherPollIntervalMs,
+        stablePolls: config.watcherStablePolls,
+        paused: runtime.paused,
+        automaticWrites: runtime.automaticWrites,
+        exclusions: runtime.exclusions,
+        acceptCandidate: async (item, tmdbId) => {
+          const result = await acceptInboxCandidate(
+            {
+              database: libraryDatabase,
+              libraryRoot,
+              metadataWriter,
+              operationExecutor,
+              inboxEvents,
+            },
+            item,
+            { tmdbId, approved: true, organize: true },
+          );
+          if (result.moveStatus === 'review') {
+            await operationExecutor.undoBatch(result.batchId);
+            throw new Error(
+              'Movie organization requires manual review: check the year, layout, and destination conflicts.',
+            );
+          }
+        },
+        onInboxItemUpdated: (item) => inboxEvents.publish(item),
+        onError: (error) => {
+          server?.log.error(
+            { err: describeError(error), library: label },
+            'Library watcher error',
+          );
+        },
+      });
+      return {
+        database: libraryDatabase,
+        libraryRoot,
+        operationExecutor,
+        metadataWriter,
+        watcher,
+      };
+    };
+    const movies = await buildLibrary(
       database,
       config.libraryRoot,
       config.dataDirectory,
+      'film',
     );
-    const recovery = await operationExecutor.reconcileInterruptedBatches();
-    if (recovery.recovered > 0 || recovery.partial > 0) {
-      console.warn(
-        `Operation recovery: ${recovery.recovered} recovered, ${recovery.partial} partial.`,
-      );
-    }
-    const metadataWriter = new MovieMetadataWriter(
-      database,
-      config.libraryRoot,
-      tmdb,
-      operationExecutor,
-    );
-    const watcher = new LibraryWatcher({
-      database,
-      inboxEvents,
-      libraryRoot: config.libraryRoot,
-      provider: tmdb,
-      pollIntervalMs: config.watcherPollIntervalMs,
-      stablePolls: config.watcherStablePolls,
-      paused: runtime.paused,
-      automaticWrites: runtime.automaticWrites,
-      exclusions: runtime.exclusions,
-      acceptCandidate: async (item, tmdbId) => {
-        const result = await acceptInboxCandidate(
-          {
-            database,
-            libraryRoot: config.libraryRoot,
-            metadataWriter,
-            operationExecutor,
-            inboxEvents,
-          },
-          item,
-          { tmdbId, approved: true, organize: true },
-        );
-        if (result.moveStatus === 'review') {
-          await operationExecutor.undoBatch(result.batchId);
-          throw new Error(
-            'Movie organization requires manual review: check the year, layout, and destination conflicts.',
-          );
-        }
-      },
-      onInboxItemUpdated: (item) => inboxEvents.publish(item),
-      onError: (error) => {
-        server?.log.error({ err: error }, 'Library watcher error');
-      },
-    });
-    server = createServer({
-      logger: true,
-      accessPassword: config.accessPassword,
+    const libraryOptions = (library: typeof movies) => ({
       movieDeletionEnabled: config.movieDeletionEnabled,
-      restart:
-        process.env.REELKEEPER_SUPERVISED === '1' && process.send
-          ? () => shutdown(true)
-          : undefined,
-      settings,
-      database,
       inboxEvents,
-      libraryRoot: config.libraryRoot,
       searchProvider: tmdb,
-      metadataWriter,
-      operationExecutor,
-      watcher,
+      ...library,
     });
+    if (tvDatabase && config.tvLibraryRoot) {
+      const tv = await buildLibrary(
+        tvDatabase,
+        config.tvLibraryRoot,
+        join(config.dataDirectory, 'tv'),
+        'serie TV',
+      );
+      server = createMultiLibraryServer({
+        logger: true,
+        accessPassword: config.accessPassword,
+        inboxEvents,
+        primary: {
+          app: createServer({
+            ...libraryOptions(movies),
+            settings,
+            restart:
+              process.env.REELKEEPER_SUPERVISED === '1' && process.send
+                ? () => shutdown(true)
+                : undefined,
+          }),
+          ...movies,
+        },
+        secondary: { app: createServer(libraryOptions(tv)), ...tv },
+      });
+    } else {
+      server = createServer({
+        logger: true,
+        accessPassword: config.accessPassword,
+        ...libraryOptions(movies),
+        restart:
+          process.env.REELKEEPER_SUPERVISED === '1' && process.send
+            ? () => shutdown(true)
+            : undefined,
+        settings,
+      });
+    }
     const address = await server.listen({
       host: config.listenHost,
       port: config.listenPort,
@@ -151,6 +219,7 @@ async function runServer(): Promise<void> {
       await server?.close();
     } catch (closeError) {
       database.close();
+      tvDatabase?.close();
       throw new AggregateError(
         [error, closeError],
         'Server startup failed and Fastify cleanup also failed.',
@@ -158,6 +227,7 @@ async function runServer(): Promise<void> {
       );
     }
     database.close();
+    tvDatabase?.close();
     throw error;
   }
 }

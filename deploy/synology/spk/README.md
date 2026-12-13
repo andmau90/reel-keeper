@@ -51,8 +51,10 @@ unsigned.
 ## Install and configure
 
 Install Node.js v22 from Package Center first. Install the SPK manually through
-Package Center. Open ReelKeeper administration from the DSM shortcut and
-provide `MOVIE_LIBRARY_ROOT` and the TMDB token. The administration page works
+Package Center. Open `http://<NAS>:3001/package-admin` (also linked from
+`/webman/3rdparty/ReelKeeper/index.html`) and
+provide `MOVIE_LIBRARY_ROOT` and the TMDB token (and optionally a separate TV
+series root, otherwise series share the movie folder). The administration page works
 even before the backend has been configured; it saves settings outside the
 public web directory and restarts the backend. The legacy package environment
 file `/var/packages/ReelKeeper/var/reelkeeper.env` remains available to trusted
@@ -68,9 +70,17 @@ explicitly during uninstall, but DSM may remove package-owned data; back it up
 before uninstalling or upgrading. Existing installations and data are not
 automatically imported.
 
-The DSM shortcut opens an information page linking to the application and its
-administration page on port 3001. Changing the shortcut's visibility does not
-restrict that port. The administration page changes the library root, TMDB
+The DSM main-menu icon opens a native DSM window (`ui/reelkeeper.js`) for
+administrators only, with tabs for status and module versions, settings
+(library root, TMDB token, autostart), and the recent log, plus restart and an
+"Apri interfaccia web" button that opens the web UI on port 3001 in a new tab.
+The window talks to the package through `ui/reelkeeper.cgi`
+(`dsm-bridge.mjs`), which requires a valid DSM administrator session and
+forwards only status, log, save and restart to the loopback admin API. DSM
+refuses to frame other origins, so the web UI itself cannot be embedded. Other
+`reelkeeper.env` values are not editable from the window. The administration
+page remains reachable at `/package-admin` on port 3001. Changing the icon's
+visibility does not restrict that port. The administration page changes the library root, TMDB
 token and autostart, shows backend status, package/server/client versions and
 recent logs, can restart the backend on its own, and requests explicit
 confirmation before saving and restarting the backend. Other existing server

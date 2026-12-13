@@ -23,6 +23,9 @@ interface LibraryPageProps {
   onRefresh: () => void;
 }
 
+const count = (total: number, one: string, many: string): string =>
+  `${total} ${total === 1 ? one : many}`;
+
 export const LibraryPage = ({
   folders,
   looseFiles,
@@ -55,6 +58,23 @@ export const LibraryPage = ({
     .slice()
     .sort((left, right) => left.title.localeCompare(right.title));
 
+  const countText =
+    category === 'movies'
+      ? count(visibleFolders.length + visibleLooseFiles.length, 'film', 'film')
+      : `${count(visibleSeries.length, 'serie', 'serie')} · ${count(
+          visibleSeries.reduce(
+            (total, show) =>
+              total +
+              show.seasons.reduce(
+                (seasons, season) => seasons + season.episodes.length,
+                0,
+              ),
+            0,
+          ),
+          'episodio',
+          'episodi',
+        )}`;
+
   return (
     <section>
       <PageHeading
@@ -78,6 +98,11 @@ export const LibraryPage = ({
           onChange={(event) => setQuery(event.target.value)}
         />
       </div>
+      {!isLoading && (
+        <p className="muted-copy library-count" role="status">
+          {countText}
+        </p>
+      )}
       {isLoading ? (
         <LoadingState />
       ) : category === 'movies' ? (

@@ -8,6 +8,14 @@ describe('episode parsing', () => {
     ['Quiet.Signal.S00E01.720p.mkv', 'Quiet Signal', null, 0, 1],
     ['Quiet Signal (2020)/Season 01/S01E02.mkv', 'Quiet Signal', 2020, 1, 2],
     ['Quiet Signal\\Stagione 02\\2x03.mkv', 'Quiet Signal', null, 2, 3],
+    [
+      'Quiet Signal/Quiet Signal.S01.E11 - Pilot.mp4',
+      'Quiet Signal',
+      null,
+      1,
+      11,
+    ],
+    ['Quiet Signal S02 E05.mkv', 'Quiet Signal', null, 2, 5],
   ])('parses %s', (path, title, year, season, episode) => {
     expect(parseEpisodeFilename(String(path))).toMatchObject({
       title,

@@ -297,6 +297,29 @@ describe('Synology package launcher', () => {
       expect(JSON.parse(config).token).toBe('private-test-token');
       expect(await readFile(join(dir, 'autostart'), 'utf8')).toBe('false\n');
       expect((await fetch(`${base}/package-settings.json`)).status).toBe(404);
+      await mkdir(join(dir, 'series'));
+      await mkdir(join(dir, 'library', 'nested'));
+      const post = (tvLibraryRoot) =>
+        fetch(`${base}/package-admin/api`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Origin: base },
+          body: JSON.stringify({
+            approved: true,
+            libraryRoot: join(dir, 'library'),
+            tvLibraryRoot,
+            token: '',
+            autostart: false,
+          }),
+        });
+      expect((await post(join(dir, 'library', 'nested'))).status).toBe(400);
+      expect((await post(join(dir, 'series'))).status).toBe(200);
+      expect(
+        (await (await fetch(`${base}/package-admin/api`)).json()).tvLibraryRoot,
+      ).toBe(join(dir, 'series'));
+      expect((await post(join(dir, 'library'))).status).toBe(200);
+      expect(
+        (await (await fetch(`${base}/package-admin/api`)).json()).tvLibraryRoot,
+      ).toBe('');
     } finally {
       if (child && child.exitCode === null && child.signalCode === null) {
         const exited = once(child, 'exit');

@@ -43,6 +43,7 @@ Required variables:
 | `TMDB_ACCESS_TOKEN`   | TMDB Bearer/read access token          |
 | `REELKEEPER_DATA_DIR` | SQLite and reversible backup directory |
 | `MOVIE_LIBRARY_ROOT`  | movie library root                     |
+| `TV_LIBRARY_ROOT`     | optional separate TV library root      |
 
 Optional variables:
 

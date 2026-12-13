@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ApiInboxItemSchema,
-  ApiInboxListResponseSchema,
   ApiLibraryCompanionDeleteResponseSchema,
   ApiLibraryResponseSchema,
   ApiMovieMetadataRefreshResponseSchema,
@@ -16,7 +15,12 @@ import {
   type ApiLibrarySeries,
 } from '@reelkeeper/shared';
 import './App.css';
-import { ApiRequestError, errorMessage, requestJson } from '../utils/api';
+import {
+  ApiRequestError,
+  errorMessage,
+  requestInboxItems,
+  requestJson,
+} from '../utils/api';
 import { readRoute, type Route } from './routes';
 import { useInboxEvents } from './useInboxEvents';
 import { ActivityHeader } from '../components/ActivityHeader/ActivityHeader';
@@ -103,6 +107,17 @@ export const App = () => {
     return [];
   }, [folders, looseFiles, selectedItem, series]);
 
+  const fallbackPosterUrl = useMemo(() => {
+    const videoPath = selectedItem?.videoPath;
+    if (!videoPath) return null;
+    const show = series.find((entry) =>
+      entry.seasons.some((season) =>
+        season.episodes.some((episode) => episode.videoPath === videoPath),
+      ),
+    );
+    return show?.posterUrl ?? null;
+  }, [selectedItem, series]);
+
   useEffect(() => {
     const handlePopState = () => setRoute(readRoute());
     window.addEventListener('popstate', handlePopState);
@@ -114,7 +129,7 @@ export const App = () => {
   useEffect(() => {
     let active = true;
     Promise.all([
-      requestJson('/api/inbox', ApiInboxListResponseSchema),
+      requestInboxItems(),
       requestJson('/api/library', ApiLibraryResponseSchema),
     ])
       .then(([inbox, library]) => {
@@ -368,7 +383,7 @@ export const App = () => {
         );
       }
       await Promise.all([
-        requestJson('/api/inbox', ApiInboxListResponseSchema),
+        requestInboxItems(),
         requestJson('/api/library', ApiLibraryResponseSchema),
       ]).then(([inbox, library]) => {
         setItems(inbox.items);
@@ -469,7 +484,7 @@ export const App = () => {
     try {
       const response = await fetch('/api/inbox/retry', { method: 'POST' });
       if (!response.ok) throw new Error('Impossibile riprovare gli elementi.');
-      const inbox = await requestJson('/api/inbox', ApiInboxListResponseSchema);
+      const inbox = await requestInboxItems();
       setItems(inbox.items);
       setError(null);
     } catch (requestError) {
@@ -543,6 +558,7 @@ export const App = () => {
               isLoading={isLoading}
               isRematching={isRematching}
               associatedFiles={associatedFiles}
+              fallbackPosterUrl={fallbackPosterUrl}
               isDeletingFiles={isDeletingCompanions}
               acceptingCandidateId={acceptingCandidateId}
               onBack={() =>

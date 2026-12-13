@@ -37,6 +37,36 @@ describe('loadServerConfig', () => {
     ).toThrow('must be outside');
   });
 
+  it('accepts a separate TV root and treats an equal one as shared', () => {
+    const libraryRoot = join(tmpdir(), 'reelkeeper-movies');
+    const tvRoot = join(tmpdir(), 'reelkeeper-series');
+    const environment = {
+      REELKEEPER_DATA_DIR: join(tmpdir(), 'reelkeeper-appdata'),
+      MOVIE_LIBRARY_ROOT: libraryRoot,
+    };
+    expect(
+      loadServerConfig({ ...environment, TV_LIBRARY_ROOT: tvRoot })
+        .tvLibraryRoot,
+    ).toBe(resolve(tvRoot));
+    expect(
+      loadServerConfig({ ...environment, TV_LIBRARY_ROOT: libraryRoot })
+        .tvLibraryRoot,
+    ).toBeUndefined();
+    expect(loadServerConfig(environment).tvLibraryRoot).toBeUndefined();
+    expect(() =>
+      loadServerConfig({
+        ...environment,
+        TV_LIBRARY_ROOT: join(libraryRoot, 'series'),
+      }),
+    ).toThrow('separate directories');
+    expect(() =>
+      loadServerConfig({
+        ...environment,
+        TV_LIBRARY_ROOT: join(tmpdir(), 'reelkeeper-appdata', 'tv'),
+      }),
+    ).toThrow('outside TV_LIBRARY_ROOT');
+  });
+
   it('enables whole-movie deletion only with an explicit true value', () => {
     const environment = {
       REELKEEPER_DATA_DIR: join(tmpdir(), 'reelkeeper-appdata'),

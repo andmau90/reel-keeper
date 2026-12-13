@@ -33,6 +33,7 @@ export const ServerSettingsForm = ({
   const id = useId();
   const [settings, setSettings] = useState<ApiSettingsResponse | null>(null);
   const [libraryRoot, setLibraryRoot] = useState('');
+  const [tvLibraryRoot, setTvLibraryRoot] = useState('');
   const [pollInterval, setPollInterval] = useState('');
   const [stability, setStability] = useState('');
   const [token, setToken] = useState('');
@@ -55,6 +56,7 @@ export const ServerSettingsForm = ({
         if (!active) return;
         setSettings(response);
         setLibraryRoot(response.saved.libraryRoot);
+        setTvLibraryRoot(response.saved.tvLibraryRoot);
         setPollInterval(String(response.saved.pollIntervalSeconds));
         setStability(String(response.saved.stabilitySeconds));
         setAutomaticWrites(response.saved.automaticWrites);
@@ -80,6 +82,7 @@ export const ServerSettingsForm = ({
     onSaveStatusChange(false);
     const parsed = ApiSettingsUpdateRequestSchema.safeParse({
       libraryRoot,
+      tvLibraryRoot: tvLibraryRoot.trim(),
       pollIntervalSeconds: Number(pollInterval),
       stabilitySeconds: Number(stability),
       automaticWrites,
@@ -116,6 +119,7 @@ export const ServerSettingsForm = ({
       );
       setSettings(response);
       setLibraryRoot(response.saved.libraryRoot);
+      setTvLibraryRoot(response.saved.tvLibraryRoot);
       setPollInterval(String(response.saved.pollIntervalSeconds));
       setStability(String(response.saved.stabilitySeconds));
       setToken('');
@@ -160,6 +164,11 @@ export const ServerSettingsForm = ({
             <dl className="server-settings-active">
               <dt>Libreria attiva</dt>
               <dd>{settings.active.libraryRoot}</dd>
+              <dt>Libreria serie TV attiva</dt>
+              <dd>
+                {settings.active.tvLibraryRoot ||
+                  'Stessa cartella della libreria film'}
+              </dd>
               <dt>Scansione ogni</dt>
               <dd>{settings.active.pollIntervalSeconds} secondi</dd>
               <dt>Attesa stabilità effettiva</dt>
@@ -293,7 +302,7 @@ export const ServerSettingsForm = ({
                   htmlFor={`${id}-library`}
                   description={
                     settings.canChangeLibrary
-                      ? 'Percorso assoluto di una cartella esistente sul server. Il cambio non sposta i file.'
+                      ? 'Percorso assoluto di una cartella esistente sul server, usata per i film (e per le serie se non ne indichi una separata). Il cambio non sposta i file.'
                       : 'Cambio bloccato: sono presenti elementi o cronologia. Per una nuova libreria usa una cartella dati separata.'
                   }
                 >
@@ -312,6 +321,30 @@ export const ServerSettingsForm = ({
                     }}
                   />
                 </FormField>
+                <FormField
+                  label="Cartella della libreria serie TV"
+                  htmlFor={`${id}-tv-library`}
+                  description={
+                    settings.canChangeTvLibrary
+                      ? 'Percorso assoluto di una cartella esistente, separata da quella dei film. Lascia vuoto per usare la cartella dei film anche per le serie. Il cambio non sposta i file.'
+                      : 'Cambio bloccato: la libreria serie TV contiene elementi o cronologia.'
+                  }
+                >
+                  <TextInput
+                    id={`${id}-tv-library`}
+                    value={tvLibraryRoot}
+                    readOnly={
+                      !settings.canChangeTvLibrary &&
+                      settings.saved.tvLibraryRoot ===
+                        settings.active.tvLibraryRoot
+                    }
+                    aria-describedby={`${id}-tv-library-description`}
+                    onChange={(event) => {
+                      setTvLibraryRoot(event.target.value);
+                      onSaveStatusChange(false);
+                    }}
+                  />
+                </FormField>{' '}
                 <div className="server-settings-timings">
                   <FormField
                     label="Intervallo scansioni (secondi)"

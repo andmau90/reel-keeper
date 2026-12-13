@@ -3,7 +3,7 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import { Buffer } from 'node:buffer';
 import process from 'node:process';
 import console from 'node:console';
-import { setTimeout, clearTimeout } from 'node:timers';
+import { setTimeout, clearTimeout, setInterval } from 'node:timers';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createServer, request as httpRequest } from 'node:http';
 import { readFile, realpath, stat } from 'node:fs/promises';
@@ -51,6 +51,26 @@ const types = {
   '.woff2': 'font/woff2',
 };
 
+function probeHealth() {
+  return new Promise((done) => {
+    const request = httpRequest(
+      {
+        host: '127.0.0.1',
+        port: backendPort,
+        path: '/api/health',
+        timeout: 500,
+      },
+      (response) => {
+        response.resume();
+        done(response.statusCode === 200);
+      },
+    );
+    request.on('timeout', () => request.destroy());
+    request.on('error', () => done(false));
+    request.end();
+  });
+}
+
 let backend;
 let backendStatus = 'stopped';
 let stopping = false;
@@ -60,6 +80,7 @@ async function startBackend() {
   const env = {
     ...process.env,
     MOVIE_LIBRARY_ROOT: settings.libraryRoot || process.env.MOVIE_LIBRARY_ROOT,
+    TV_LIBRARY_ROOT: settings.tvLibraryRoot ?? process.env.TV_LIBRARY_ROOT,
     TMDB_ACCESS_TOKEN: settings.token || process.env.TMDB_ACCESS_TOKEN,
   };
   if (!env.MOVIE_LIBRARY_ROOT || !env.TMDB_ACCESS_TOKEN) {
@@ -93,23 +114,7 @@ async function startBackend() {
       backendStatus = 'error';
       return;
     }
-    const healthy = await new Promise((done) => {
-      const request = httpRequest(
-        {
-          host: '127.0.0.1',
-          port: backendPort,
-          path: '/api/health',
-          timeout: 500,
-        },
-        (response) => {
-          response.resume();
-          done(response.statusCode === 200);
-        },
-      );
-      request.on('timeout', () => request.destroy());
-      request.on('error', () => done(false));
-      request.end();
-    });
+    const healthy = await probeHealth();
     if (healthy) {
       backendStatus = 'running';
       return;
@@ -144,6 +149,27 @@ async function restartBackend() {
     restarting = false;
   }
 }
+// A slow first start (database migrations) can outlast the initial wait; the
+// live process is promoted to running as soon as it answers its health check.
+const statusMonitor = setInterval(async () => {
+  const current = backend;
+  if (
+    !current ||
+    restarting ||
+    stopping ||
+    backendStatus === 'running' ||
+    backendStatus === 'configuration_required'
+  ) {
+    return;
+  }
+  if (await probeHealth()) {
+    if (backend === current && !restarting && !stopping) {
+      backendStatus = 'running';
+    }
+  }
+}, 3000);
+statusMonitor.unref();
+
 const admin = createAdminHandler({
   getStatus: () => backendStatus,
   restartBackend,

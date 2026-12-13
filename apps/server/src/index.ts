@@ -52,6 +52,14 @@ import {
   toApiInboxItem,
 } from './library-view.js';
 
+const PREVIEW_IMAGE_TYPES: Record<string, string> = {
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.png': 'image/png',
+  '.webp': 'image/webp',
+};
+const PREVIEW_IMAGE_MAX_BYTES = 15 * 1024 * 1024;
+
 /**
  * Dependencies used by the API and its server lifecycle.
  */
@@ -627,6 +635,50 @@ export function createServer(options: ServerOptions = {}) {
         return reply
           .code(404)
           .send(ApiErrorResponseSchema.parse({ error: 'Artwork not found.' }));
+      }
+    },
+  );
+
+  server.get<{ Querystring: { path?: string } }>(
+    '/api/library/media',
+    async (request, reply) => {
+      if (!options.libraryRoot) {
+        return reply.code(503).send(
+          ApiErrorResponseSchema.parse({
+            error: 'Library media is not configured.',
+          }),
+        );
+      }
+      const path = request.query.path;
+      const contentType = path
+        ? PREVIEW_IMAGE_TYPES[extname(path).toLowerCase()]
+        : undefined;
+      if (!path || !contentType) {
+        return reply
+          .code(404)
+          .send(ApiErrorResponseSchema.parse({ error: 'Media not found.' }));
+      }
+      try {
+        const absolute = await resolveSafeLibraryPath(
+          options.libraryRoot,
+          path,
+        );
+        const info = await lstat(absolute);
+        if (
+          info.isSymbolicLink() ||
+          !info.isFile() ||
+          info.size > PREVIEW_IMAGE_MAX_BYTES
+        ) {
+          throw new Error('Not a previewable file.');
+        }
+        return reply
+          .type(contentType)
+          .header('Cache-Control', 'private, max-age=300')
+          .send(await readFile(absolute));
+      } catch {
+        return reply
+          .code(404)
+          .send(ApiErrorResponseSchema.parse({ error: 'Media not found.' }));
       }
     },
   );

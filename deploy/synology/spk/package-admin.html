@@ -24,6 +24,12 @@
       </p>
       <p>
         <label
+          >Percorso delle serie TV (vuoto: stessa cartella dei film)
+          <input id="tv-library"
+        /></label>
+      </p>
+      <p>
+        <label
           >Token TMDB (lascia vuoto per mantenere quello attuale)
           <input id="token" type="password" autocomplete="off"
         /></label>
@@ -46,6 +52,7 @@
         const data = await response.json();
         if (!response.ok) throw new Error(data.error);
         document.getElementById('library').value = data.libraryRoot;
+        document.getElementById('tv-library').value = data.tvLibraryRoot;
         document.getElementById('autostart').checked = data.autostart;
         status.textContent = `Servizio: ${data.status}. Token ${data.tokenConfigured ? 'configurato' : 'mancante'}.`;
         const list = document.getElementById('versions');
@@ -87,6 +94,7 @@
               body: JSON.stringify({
                 approved: true,
                 libraryRoot: document.getElementById('library').value,
+                tvLibraryRoot: document.getElementById('tv-library').value,
                 token: document.getElementById('token').value,
                 autostart: document.getElementById('autostart').checked,
               }),

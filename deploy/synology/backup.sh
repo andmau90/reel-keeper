@@ -42,6 +42,9 @@ set -- reelkeeper.sqlite backups
 if [ -f "$REELKEEPER_DATA_DIR/runtime-settings.json" ]; then
   set -- "$@" runtime-settings.json
 fi
+if [ -d "$REELKEEPER_DATA_DIR/tv" ]; then
+  set -- "$@" tv
+fi
 tar -czf "$temporary_archive" \
   -C "$REELKEEPER_DATA_DIR" "$@"
 mv "$temporary_archive" "$archive"

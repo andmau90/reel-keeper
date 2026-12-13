@@ -9,6 +9,7 @@ const initial: ApiSettingsResponse = {
   restartAvailable: false,
   active: {
     libraryRoot: '/media/movies',
+    tvLibraryRoot: '',
     pollIntervalSeconds: 5,
     stabilitySeconds: 15,
     tmdbTokenConfigured: true,
@@ -18,6 +19,7 @@ const initial: ApiSettingsResponse = {
   },
   saved: {
     libraryRoot: '/media/movies',
+    tvLibraryRoot: '',
     pollIntervalSeconds: 5,
     stabilitySeconds: 15,
     tmdbTokenConfigured: true,
@@ -28,6 +30,7 @@ const initial: ApiSettingsResponse = {
   restartRequired: false,
   tokenChangePending: false,
   canChangeLibrary: true,
+  canChangeTvLibrary: true,
   dataDirectory: '/app/data',
   listenHost: '127.0.0.1',
   listenPort: 3000,
@@ -114,6 +117,7 @@ describe('ServerSettingsForm', () => {
       saved: {
         ...initial.saved,
         libraryRoot: '/media/other',
+        tvLibraryRoot: '/media/series',
         pollIntervalSeconds: 8,
         stabilitySeconds: 17,
       },
@@ -139,6 +143,15 @@ describe('ServerSettingsForm', () => {
     expect(screen.getByText('/app/data')).toBeInTheDocument();
     expect(screen.getByText('127.0.0.1')).toBeInTheDocument();
     fireEvent.change(library, { target: { value: '/media/other' } });
+    expect(
+      screen.getByLabelText('Cartella della libreria serie TV'),
+    ).toHaveValue('');
+    fireEvent.change(
+      screen.getByLabelText('Cartella della libreria serie TV'),
+      {
+        target: { value: '/media/series' },
+      },
+    );
     fireEvent.change(screen.getByLabelText('Intervallo scansioni (secondi)'), {
       target: { value: '8' },
     });
@@ -157,6 +170,7 @@ describe('ServerSettingsForm', () => {
         method: 'PUT',
         body: JSON.stringify({
           libraryRoot: '/media/other',
+          tvLibraryRoot: '/media/series',
           pollIntervalSeconds: 8,
           stabilitySeconds: 17,
           tmdbAccessToken: 'synthetic-new-token',

@@ -43,7 +43,16 @@ const [major, minor] = process.versions.node.split('.').map(Number);
 if (major < 22 || (major === 22 && minor < 13))
   fail('Node.js 22.13+ required.');
 
-const info = await readFile(join(spkSource, 'INFO'), 'utf8');
+// DSM runs these files as POSIX text; CRLF from a Windows checkout breaks them.
+const toLf = (text) => text.replaceAll('\r\n', '\n');
+const lfEntries = (entries) =>
+  entries.map((entry) =>
+    entry.type === 'file'
+      ? { ...entry, data: Buffer.from(toLf(entry.data.toString('utf8'))) }
+      : entry,
+  );
+
+const info = toLf(await readFile(join(spkSource, 'INFO'), 'utf8'));
 const infoValue = (key) => new RegExp(`^${key}="([^"]*)"`, 'm').exec(info)?.[1];
 const packageVersion = infoValue('version');
 const arch = infoValue('arch');
@@ -124,6 +133,7 @@ try {
     'launcher.mjs',
     'package-admin.mjs',
     'package-admin.html',
+    'dsm-bridge.mjs',
   ]) {
     await cp(join(spkSource, file), join(app, file));
   }
@@ -178,13 +188,13 @@ try {
     join(spkSource, 'ui'),
     'ui',
     () => true,
-    () => 0o644,
+    (rel) => (rel.endsWith('.cgi') ? 0o755 : 0o644),
   );
   const packageEntries = [
     { name: 'app', type: 'dir', mode: 0o755 },
     ...appEntries,
     { name: 'ui', type: 'dir', mode: 0o755 },
-    ...uiEntries,
+    ...lfEntries(uiEntries),
     { name: 'ui/images', type: 'dir', mode: 0o755 },
     ...Object.entries(icons).map(([size, data]) => ({
       name: `ui/images/app_${size}.png`,
@@ -219,9 +229,9 @@ try {
       data: icons[256],
     },
     { name: 'conf', type: 'dir', mode: 0o755 },
-    ...conf,
+    ...lfEntries(conf),
     { name: 'scripts', type: 'dir', mode: 0o755 },
-    ...scripts,
+    ...lfEntries(scripts),
     { name: 'package.tgz', type: 'file', mode: 0o644, data: packageTgz },
   ];
   await writeFile(output, createTar(spkEntries, mtime));

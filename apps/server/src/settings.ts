@@ -59,6 +59,9 @@ const readOverrides = (
     });
     return {
       libraryRoot: parsedSettings.libraryRoot,
+      ...(parsedSettings.tvLibraryRoot !== undefined
+        ? { tvLibraryRoot: parsedSettings.tvLibraryRoot }
+        : {}),
       pollIntervalSeconds: parsedSettings.pollIntervalSeconds,
       stabilitySeconds: parsedSettings.stabilitySeconds,
       automaticWrites: parsedSettings.automaticWrites ?? true,
@@ -83,6 +86,7 @@ export const loadRuntimeSettings = (
     ...environment,
     MOVIE_LIBRARY_ROOT:
       overrides?.libraryRoot ?? environment.MOVIE_LIBRARY_ROOT,
+    TV_LIBRARY_ROOT: overrides?.tvLibraryRoot ?? environment.TV_LIBRARY_ROOT,
     WATCHER_POLL_INTERVAL_SECONDS:
       overrides?.pollIntervalSeconds.toString() ??
       environment.WATCHER_POLL_INTERVAL_SECONDS,
@@ -120,12 +124,53 @@ const sameDirectory = (left: string, right: string): boolean => {
   return relative(canonical(left), canonical(right)) === '';
 };
 
+const sameOptionalDirectory = (left: string, right: string): boolean =>
+  left === '' || right === '' ? left === right : sameDirectory(left, right);
+
 const containsPath = (parent: string, child: string): boolean => {
   const path = relative(parent, child);
   return (
     path === '' ||
     (!path.startsWith(`..${sep}`) && path !== '..' && !isAbsolute(path))
   );
+};
+
+const LIBRARY_TABLES = `SELECT 1 FROM inbox_items
+  UNION ALL SELECT 1 FROM operation_batches
+  UNION ALL SELECT 1 FROM operations
+  UNION ALL SELECT 1 FROM movie_metadata_state
+  UNION ALL SELECT 1 FROM movies
+  LIMIT 1`;
+
+const isDatabaseEmpty = (database: SqliteDatabase): boolean =>
+  !database.prepare(LIBRARY_TABLES).get();
+
+/** Verifies that a database belongs to the root and records the binding. */
+const bindLibraryRoot = (
+  database: SqliteDatabase,
+  root: string,
+  fallbackPrevious: string,
+  label: string,
+): void => {
+  const bound = database
+    .prepare<[], { value: string }>(
+      "SELECT value FROM settings WHERE key = 'library.root'",
+    )
+    .get();
+  const previousRoot: string = bound
+    ? JSON.parse(bound.value)
+    : fallbackPrevious;
+  if (!sameDirectory(previousRoot, root) && !isDatabaseEmpty(database)) {
+    throw new SettingsError(
+      `${label} salvata non corrisponde al database. Ripristina il percorso precedente o usa una cartella dati separata.`,
+      409,
+    );
+  }
+  database
+    .prepare(
+      "INSERT INTO settings (key, value) VALUES ('library.root', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+    )
+    .run(JSON.stringify(realpathSync(root)));
 };
 
 /** Persists restart-only settings and binds relative-path records to one library. */
@@ -135,58 +180,43 @@ export class ServerSettings {
   constructor(
     private readonly database: SqliteDatabase,
     private readonly runtime: RuntimeSettings,
+    private readonly tvDatabase?: SqliteDatabase,
   ) {
     const { config, overrides } = runtime;
     this.saved = overrides ?? {
       libraryRoot: config.libraryRoot,
+      tvLibraryRoot: config.tvLibraryRoot ?? '',
       pollIntervalSeconds: config.watcherPollIntervalMs / 1000,
       stabilitySeconds: runtime.stabilitySeconds,
       automaticWrites: runtime.automaticWrites,
       paused: runtime.paused,
       exclusions: runtime.exclusions,
     };
-    const bound = database
-      .prepare<[], { value: string }>(
-        "SELECT value FROM settings WHERE key = 'library.root'",
-      )
-      .get();
-    const previousRoot: string = bound
-      ? JSON.parse(bound.value)
-      : runtime.baseLibraryRoot;
-    if (
-      !sameDirectory(previousRoot, config.libraryRoot) &&
-      !this.isLibraryEmpty()
-    ) {
-      throw new SettingsError(
-        'La libreria salvata non corrisponde al database. Ripristina il percorso precedente o usa una cartella dati separata.',
-        409,
+    bindLibraryRoot(
+      database,
+      config.libraryRoot,
+      runtime.baseLibraryRoot,
+      'La libreria',
+    );
+    if (tvDatabase && config.tvLibraryRoot) {
+      bindLibraryRoot(
+        tvDatabase,
+        config.tvLibraryRoot,
+        config.tvLibraryRoot,
+        'La libreria serie TV',
       );
     }
-    database
-      .prepare(
-        "INSERT INTO settings (key, value) VALUES ('library.root', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-      )
-      .run(JSON.stringify(realpathSync(config.libraryRoot)));
   }
+  private isLibraryEmpty = (): boolean => isDatabaseEmpty(this.database);
 
-  private isLibraryEmpty = (): boolean =>
-    !this.database
-      .prepare(
-        `
-      SELECT 1 FROM inbox_items
-      UNION ALL SELECT 1 FROM operation_batches
-      UNION ALL SELECT 1 FROM operations
-      UNION ALL SELECT 1 FROM movie_metadata_state
-      UNION ALL SELECT 1 FROM movies
-      LIMIT 1
-    `,
-      )
-      .get();
+  private isTvLibraryEmpty = (): boolean =>
+    !this.tvDatabase || isDatabaseEmpty(this.tvDatabase);
 
   get = (): ApiSettingsResponse => {
     const { config, accessToken, stabilitySeconds } = this.runtime;
     const active = {
       libraryRoot: config.libraryRoot,
+      tvLibraryRoot: config.tvLibraryRoot ?? '',
       pollIntervalSeconds: config.watcherPollIntervalMs / 1000,
       stabilitySeconds,
       tmdbTokenConfigured: Boolean(accessToken),
@@ -196,6 +226,7 @@ export class ServerSettings {
     };
     const saved = {
       libraryRoot: this.saved.libraryRoot,
+      tvLibraryRoot: this.saved.tvLibraryRoot ?? active.tvLibraryRoot,
       pollIntervalSeconds: this.saved.pollIntervalSeconds,
       stabilitySeconds: this.saved.stabilitySeconds,
       tmdbTokenConfigured: Boolean(this.saved.tmdbAccessToken ?? accessToken),
@@ -214,12 +245,14 @@ export class ServerSettings {
       restartRequired:
         tokenChangePending ||
         !sameDirectory(saved.libraryRoot, active.libraryRoot) ||
+        !sameOptionalDirectory(saved.tvLibraryRoot, active.tvLibraryRoot) ||
         saved.pollIntervalSeconds !== active.pollIntervalSeconds ||
         saved.stabilitySeconds !== active.stabilitySeconds ||
         saved.automaticWrites !== active.automaticWrites ||
         saved.paused !== active.paused ||
         JSON.stringify(saved.exclusions) !== JSON.stringify(active.exclusions),
       canChangeLibrary: this.isLibraryEmpty(),
+      canChangeTvLibrary: this.isTvLibraryEmpty(),
       dataDirectory: config.dataDirectory,
       listenHost: config.listenHost,
       listenPort: config.listenPort,
@@ -265,8 +298,61 @@ export class ServerSettings {
         409,
       );
     }
+    let tvLibraryRoot = '';
+    const requestedTvRoot =
+      request.tvLibraryRoot ?? this.saved.tvLibraryRoot ?? '';
+    if (requestedTvRoot) {
+      try {
+        if (!isAbsolute(requestedTvRoot)) {
+          throw new SettingsError(
+            'Il percorso della libreria serie TV deve essere assoluto.',
+          );
+        }
+        if (!lstatSync(requestedTvRoot).isDirectory()) {
+          throw new SettingsError(
+            'La libreria serie TV deve essere una cartella esistente, non un collegamento simbolico.',
+          );
+        }
+        const canonicalTv = realpathSync(requestedTvRoot);
+        if (!sameDirectory(canonicalTv, libraryRoot)) {
+          const dataDirectory = realpathSync(config.dataDirectory);
+          if (
+            containsPath(canonicalTv, libraryRoot) ||
+            containsPath(libraryRoot, canonicalTv)
+          ) {
+            throw new SettingsError(
+              'Le librerie film e serie TV devono essere cartelle separate o la stessa cartella.',
+            );
+          }
+          if (
+            containsPath(canonicalTv, dataDirectory) ||
+            containsPath(dataDirectory, canonicalTv)
+          ) {
+            throw new SettingsError(
+              'La libreria serie TV e la cartella dati devono essere separate.',
+            );
+          }
+          tvLibraryRoot = canonicalTv;
+        }
+      } catch (error) {
+        if (error instanceof SettingsError) throw error;
+        throw new SettingsError(
+          'La cartella della libreria serie TV non esiste o non è accessibile.',
+        );
+      }
+    }
+    if (
+      !sameOptionalDirectory(tvLibraryRoot, config.tvLibraryRoot ?? '') &&
+      !this.isTvLibraryEmpty()
+    ) {
+      throw new SettingsError(
+        'La libreria serie TV contiene elementi o cronologia: usa una cartella dati separata per cambiare libreria.',
+        409,
+      );
+    }
     const next: SettingsOverrides = {
       libraryRoot,
+      tvLibraryRoot,
       pollIntervalSeconds: request.pollIntervalSeconds,
       stabilitySeconds: request.stabilitySeconds,
       automaticWrites:

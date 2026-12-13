@@ -176,12 +176,35 @@ export class LibraryWatcher {
          WHERE status = 'processing'`,
       )
       .run(new Date().toISOString());
+    this.requeueRecognizedNumbering();
     await this.pollOnce();
     this.timer = setInterval(() => {
       void this.pollOnce().catch((error: unknown) =>
         this.onError(toError(error)),
       );
     }, this.pollIntervalMs);
+  }
+
+  /** Retries episodes once rejected for numbering that the parser now supports. */
+  private requeueRecognizedNumbering(): void {
+    const rows = this.database
+      .prepare<[], { id: string; source_path: string; video_path: string }>(
+        `SELECT id, source_path, video_path FROM inbox_items
+         WHERE status = 'needs_review'
+           AND review_reason = 'unsupported_episode_numbering'`,
+      )
+      .all();
+    const requeue = this.database.prepare(
+      `UPDATE inbox_items
+       SET status = 'queued', review_reason = NULL, candidates = '[]',
+           stable_intervals = 0, updated_at = ?
+       WHERE id = ?`,
+    );
+    const now = new Date().toISOString();
+    for (const row of rows) {
+      const parsed = parseEpisodeFilename(row.video_path ?? row.source_path);
+      if (parsed?.numbering === 'season_episode') requeue.run(now, row.id);
+    }
   }
 
   /**

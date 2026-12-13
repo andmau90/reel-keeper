@@ -119,6 +119,61 @@ describe('persistent server settings', () => {
     expect(restarted.get().tokenChangePending).toBe(false);
   });
 
+  it('saves a separate TV root and treats the movie root as shared', () => {
+    const tvRoot = join(temporaryDirectory, 'series');
+    mkdirSync(tvRoot);
+    const request = {
+      libraryRoot,
+      pollIntervalSeconds: 5,
+      stabilitySeconds: 15,
+      approved: true,
+    } as const;
+    const saved = settings.update({ ...request, tvLibraryRoot: tvRoot });
+    expect(saved.saved.tvLibraryRoot).toBe(tvRoot);
+    expect(saved.active.tvLibraryRoot).toBe('');
+    expect(saved.restartRequired).toBe(true);
+
+    const runtime = loadRuntimeSettings(environment);
+    expect(runtime.config.tvLibraryRoot).toBe(tvRoot);
+    const tvDatabase = openDatabase(join(dataDirectory, 'tv'));
+    try {
+      const restarted = new ServerSettings(database, runtime, tvDatabase);
+      expect(restarted.get()).toMatchObject({
+        restartRequired: false,
+        active: { tvLibraryRoot: tvRoot },
+        canChangeTvLibrary: true,
+      });
+      expect(
+        restarted.update({ ...request, tvLibraryRoot: libraryRoot }).saved
+          .tvLibraryRoot,
+      ).toBe('');
+      tvDatabase
+        .prepare(
+          "INSERT INTO operation_batches (id, status, created_at) VALUES ('tv-batch', 'completed', ?)",
+        )
+        .run(new Date().toISOString());
+      expect(() =>
+        restarted.update({ ...request, tvLibraryRoot: otherLibrary }),
+      ).toThrow('serie TV');
+    } finally {
+      tvDatabase.close();
+    }
+  });
+
+  it('rejects a TV root that overlaps the movie root', () => {
+    const nested = join(libraryRoot, 'series');
+    mkdirSync(nested);
+    expect(() =>
+      settings.update({
+        libraryRoot,
+        tvLibraryRoot: nested,
+        pollIntervalSeconds: 5,
+        stabilitySeconds: 15,
+        approved: true,
+      }),
+    ).toThrow('separate');
+  });
+
   it('preserves a saved replacement token when subsequent updates omit it', () => {
     const request = {
       libraryRoot,

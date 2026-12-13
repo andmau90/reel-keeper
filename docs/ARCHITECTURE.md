@@ -164,6 +164,23 @@ an empty library database, checked both at save time and again at startup.
 Deployment backups include the optional overrides file, which may contain a
 token and therefore requires the same protection as other credentials.
 
+## Separate TV library root
+
+`TV_LIBRARY_ROOT` (or `tvLibraryRoot` in the saved settings) adds a second,
+independently organized library. When it is empty or equal to
+`MOVIE_LIBRARY_ROOT`, the single library behaves exactly as before. When it is
+different, `server.ts` builds a complete pipeline for each root (database,
+operation executor, metadata writer and watcher). The movie library keeps
+`REELKEEPER_DATA_DIR/reelkeeper.sqlite`; the TV library uses
+`REELKEEPER_DATA_DIR/tv`, with its own operation backups and root binding, so
+all filesystem safety, field locks and undo rules apply to each root
+unchanged. `multi-library.ts` fronts both Fastify apps with the existing API:
+inbox, library, history and event streams are merged; item and batch requests
+go to the owning library by id; path-based delete requests go to the library
+where the path exists and are refused with `409` if it exists in both. Media is
+organized inside the root where it is found; ReelKeeper never moves files
+between the two roots.
+
 ## Library scan model
 
 `scanLibrary()` scans recursively to a maximum depth of eight directories:

@@ -1,6 +1,7 @@
 import type { ApiLibraryFolder, ApiLibraryLooseFile } from '@reelkeeper/shared';
 import { Badge } from '../../../design-system/Badge/Badge';
 import { Surface } from '../../../design-system/Surface/Surface';
+import { useNearViewport } from '../useNearViewport';
 import './MovieCard.css';
 
 interface MovieCardProps {
@@ -14,6 +15,7 @@ export const MovieCard = ({ movie, onOpen }: MovieCardProps) => {
   const videoPath = isFolder ? movie.videoPaths[0] : movie.videoPath;
   const itemId = movie.inboxItemId;
   const canOpen = itemId !== null;
+  const [posterRef, isNearViewport] = useNearViewport<HTMLDivElement>();
 
   return (
     <Surface
@@ -35,9 +37,15 @@ export const MovieCard = ({ movie, onOpen }: MovieCardProps) => {
           : undefined
       }
     >
-      <div className="poster-placeholder">
-        {movie.posterUrl ? (
-          <img className="library-poster" src={movie.posterUrl} alt="" />
+      <div className="poster-placeholder" ref={posterRef}>
+        {movie.posterUrl && isNearViewport ? (
+          <img
+            className="library-poster"
+            src={movie.posterUrl}
+            alt=""
+            loading="lazy"
+            decoding="async"
+          />
         ) : (
           <span className="poster-symbol" aria-hidden="true">
             ◈

@@ -8,6 +8,7 @@ import { CandidateCard } from '../../components/detail/CandidateCard/CandidateCa
 import { SourceInfo } from '../../components/detail/SourceInfo/SourceInfo';
 import { VideoFileInfoBox } from '../../components/detail/VideoFileInfoBox/VideoFileInfoBox';
 import { formatEpisode } from '../../utils/formatters';
+import { fileKindLabel, findPosterPath, isImagePath, mediaUrl } from './media';
 import { Button } from '../../design-system/Button/Button';
 import { Badge } from '../../design-system/Badge/Badge';
 import { Surface } from '../../design-system/Surface/Surface';
@@ -20,6 +21,7 @@ interface DetailPageProps {
   isLoading: boolean;
   isRematching: boolean;
   associatedFiles: string[];
+  fallbackPosterUrl?: string | null;
   isDeletingFiles: boolean;
   acceptingCandidateId: number | null;
   isDeletingMovie: boolean;
@@ -46,6 +48,8 @@ const reviewReasonLabel = (reason: string): string => {
       'Più serie hanno lo stesso punteggio. Seleziona quella corretta.',
     ambiguous_match:
       'Più film hanno lo stesso punteggio. Seleziona quello corretto.',
+    unsupported_episode_numbering:
+      'Numerazione non supportata (data o episodio assoluto): rinomina il file come S01E01 e riesegui l’abbinamento.',
     invalid_episode:
       'Il numero di episodio non è valido: usa S01E01; per gli speciali usa S00E01.',
   };
@@ -57,6 +61,7 @@ export const DetailPage = ({
   isLoading,
   isRematching,
   associatedFiles,
+  fallbackPosterUrl = null,
   isDeletingFiles,
   acceptingCandidateId,
   isDeletingMovie,
@@ -81,6 +86,8 @@ export const DetailPage = ({
     );
   }
 
+  const posterPath = findPosterPath(associatedFiles);
+  const posterUrl = posterPath ? mediaUrl(posterPath) : fallbackPosterUrl;
   const canRematch =
     item.videoPath !== null &&
     (item.accepted ||
@@ -94,19 +101,24 @@ export const DetailPage = ({
         <span aria-hidden="true">←</span> Torna alla lista
       </Button>
       <div className="detail-heading">
-        <div>
-          <span className="page-eyebrow">
-            {item.mediaType === 'episode'
-              ? 'DETTAGLIO EPISODIO'
-              : 'DETTAGLIO FILM'}
-          </span>
-          <h1>{item.parsedTitle ?? item.sourcePath}</h1>
-          {item.mediaType === 'episode' && (
-            <p className="muted-copy">
-              Serie TV · {formatEpisode(item.season, item.episode)}
-            </p>
+        <div className="detail-identity">
+          {posterUrl && (
+            <img className="detail-poster" src={posterUrl} alt="Locandina" />
           )}
-          <p className="detail-file">{item.videoPath ?? item.sourcePath}</p>
+          <div>
+            <span className="page-eyebrow">
+              {item.mediaType === 'episode'
+                ? 'DETTAGLIO EPISODIO'
+                : 'DETTAGLIO FILM'}
+            </span>
+            <h1>{item.parsedTitle ?? item.sourcePath}</h1>
+            {item.mediaType === 'episode' && (
+              <p className="muted-copy">
+                Serie TV · {formatEpisode(item.season, item.episode)}
+              </p>
+            )}
+            <p className="detail-file">{item.videoPath ?? item.sourcePath}</p>
+          </div>
         </div>
         <div className="detail-actions">
           {!item.accepted && <StatusBadge status={item.status} />}
@@ -165,7 +177,9 @@ export const DetailPage = ({
               <p className="muted-copy">
                 {item.reviewReason
                   ? reviewReasonLabel(item.reviewReason)
-                  : 'Nessun candidato disponibile. Prova a rieseguire la ricerca.'}
+                  : item.status === 'organized'
+                    ? 'Film già organizzato: non è stato cercato su TMDB. Usa «Riesegui abbinamento» per cercare i candidati.'
+                    : 'Nessun candidato disponibile. Prova a rieseguire la ricerca.'}
               </p>
               {item.reviewReason === 'multiple_videos' && !item.videoPath && (
                 <Button
@@ -215,7 +229,21 @@ export const DetailPage = ({
           <ul className="associated-file-list">
             {associatedFiles.map((path) => (
               <li key={path}>
-                <span>{path}</span>
+                <span className="associated-preview" aria-hidden="true">
+                  {isImagePath(path) ? (
+                    <img
+                      src={mediaUrl(path)}
+                      alt=""
+                      loading="lazy"
+                      decoding="async"
+                    />
+                  ) : (
+                    <span className="associated-kind">
+                      {fileKindLabel(path)}
+                    </span>
+                  )}
+                </span>
+                <span className="associated-path">{path}</span>
                 <Button
                   variant="danger"
                   size="icon"

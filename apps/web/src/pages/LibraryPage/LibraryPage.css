@@ -10,3 +10,7 @@
   margin-bottom: var(--space-4);
   max-width: 360px;
 }
+.library-count {
+  margin: 0 0 var(--space-4);
+  font-weight: 600;
+}
