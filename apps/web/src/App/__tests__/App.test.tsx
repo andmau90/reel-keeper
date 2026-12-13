@@ -321,6 +321,28 @@ describe('App', () => {
     );
   });
 
+  it('requires explicit approval before reinitializing the database', async () => {
+    const fetchMock = mockApi(inboxItem, [], [], inboxItem, {
+      restartAvailable: true,
+    });
+    window.history.replaceState({}, '', '/settings');
+    render(<App />);
+
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Re-inizializza database',
+      }),
+    );
+    expect(screen.getByRole('dialog')).toHaveTextContent(
+      'Inbox, abbinamenti, override, cache e cronologia saranno cancellati.',
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Annulla' }));
+    expect(fetchMock).not.toHaveBeenCalledWith(
+      '/api/server/database',
+      expect.anything(),
+    );
+  });
+
   it('supports direct settings URLs and browser navigation back to settings', async () => {
     mockApi();
     window.history.replaceState({}, '', '/settings');
@@ -783,7 +805,7 @@ describe('App', () => {
         expect(screen.getByText('Da verificare')).toBeInTheDocument();
       }
       expect(
-        screen.getByRole('button', { name: 'Modifica metadati' }),
+        screen.getByRole('button', { name: 'Visualizza metadati' }),
       ).toBeEnabled();
     },
   );
@@ -804,8 +826,9 @@ describe('App', () => {
     window.history.pushState({}, '', `/inbox/${itemId}`);
     render(<App />);
     fireEvent.click(
-      await screen.findByRole('button', { name: 'Modifica metadati' }),
+      await screen.findByRole('button', { name: 'Visualizza metadati' }),
     );
+    fireEvent.click(await screen.findByRole('button', { name: 'Modifica' }));
     expect(
       await screen.findByRole('option', {
         name: 'Abbinamento salvato (TMDB 33)',
@@ -1004,8 +1027,12 @@ describe('App', () => {
 
     fireEvent.click(await screen.findByText('Amber Coast'));
     fireEvent.click(
-      await screen.findByRole('button', { name: 'Modifica metadati' }),
+      await screen.findByRole('button', { name: 'Visualizza metadati' }),
     );
+    expect(
+      await screen.findByText('Amber Coast (2004)/Amber.Coast.2004.nfo'),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Modifica' }));
     const titleInput = await screen.findByRole('textbox', { name: 'Titolo' });
     fireEvent.change(titleInput, { target: { value: 'Manual title' } });
     expect(titleInput).toHaveValue('Manual title');
@@ -1040,20 +1067,27 @@ describe('App', () => {
     window.history.replaceState({}, '', `/inbox/${itemId}`);
     render(<App />);
     fireEvent.click(
-      await screen.findByRole('button', { name: 'Modifica metadati' }),
+      await screen.findByRole('button', { name: 'Visualizza metadati' }),
     );
+    fireEvent.click(await screen.findByRole('button', { name: 'Modifica' }));
     const title = await screen.findByRole('textbox', { name: 'Titolo' });
     fireEvent.change(title, { target: { value: 'Manual title' } });
-    for (const label of ['Chiudi', 'Chiudi editor']) {
-      fireEvent.click(screen.getByRole('button', { name: label }));
-      expect(screen.getByRole('dialog')).toHaveTextContent(
-        'Chiudere senza salvare le modifiche ai metadati?',
-      );
-      fireEvent.click(screen.getByRole('button', { name: 'Annulla' }));
-      expect(title).toHaveValue('Manual title');
-    }
-    fireEvent.click(screen.getByRole('button', { name: 'Chiudi' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Annulla' }));
+    const confirmation = screen.getAllByRole('dialog').at(-1);
+    expect(confirmation).toHaveTextContent(
+      'Annullare le modifiche ai metadati non salvate?',
+    );
+    fireEvent.click(
+      within(confirmation!).getByRole('button', { name: 'Annulla' }),
+    );
+    expect(title).toHaveValue('Manual title');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Annulla' }));
     fireEvent.click(screen.getByRole('button', { name: 'Conferma' }));
+    expect(
+      await screen.findByRole('button', { name: 'Modifica' }),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Chiudi' }));
     await waitFor(() => expect(title).not.toBeInTheDocument());
   });
 

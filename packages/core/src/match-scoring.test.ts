@@ -47,6 +47,21 @@ describe('scoreMovieCandidate', () => {
     expect(result.yearMatch).toBe('unknown');
   });
 
+  it('uses localized alternative titles when scoring search results', () => {
+    const result = scoreMovieCandidate(
+      { ...parsedMovie, title: 'Siamo fatti così', year: null },
+      {
+        id: 4,
+        title: 'C’era una volta la vita',
+        originalTitle: 'Il était une fois… la Vie',
+        alternativeTitles: ['Siamo fatti così'],
+      },
+    );
+
+    expect(result.titleScore).toBe(100);
+    expect(result.score).toBe(80);
+  });
+
   it('ranks the matching year first and preserves ties', () => {
     const candidates: MovieCandidate[] = [
       { id: 1, title: 'Amélie', year: 2010 },

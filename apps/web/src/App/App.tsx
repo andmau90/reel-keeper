@@ -31,7 +31,7 @@ import { HistoryPage } from '../pages/HistoryPage/HistoryPage';
 import { InboxPage } from '../pages/InboxPage/InboxPage';
 import { LibraryPage } from '../pages/LibraryPage/LibraryPage';
 import { SettingsPage } from '../pages/SettingsPage/SettingsPage';
-import { restartServer } from './restart-server';
+import { resetServerDatabase, restartServer } from './restart-server';
 import { ConfirmDialog } from '../design-system/ConfirmDialog/ConfirmDialog';
 import { useConfirm } from '../design-system/ConfirmDialog/useConfirm';
 import { ReplaceComparisonDialog } from '../components/detail/ReplaceComparisonDialog/ReplaceComparisonDialog';
@@ -77,6 +77,7 @@ export const App = () => {
     useState<ApiSettingsResponse | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isRestarting, setIsRestarting] = useState(false);
+  const [isResetting, setIsResetting] = useState(false);
   const [isRematching, setIsRematching] = useState(false);
   const [isDeletingCompanions, setIsDeletingCompanions] = useState(false);
   const [acceptingCandidateId, setAcceptingCandidateId] = useState<
@@ -320,6 +321,29 @@ export const App = () => {
       if (!controller.signal.aborted) setError(errorMessage(requestError));
     } finally {
       if (!controller.signal.aborted) setIsRestarting(false);
+    }
+  };
+
+  const resetDatabase = async () => {
+    if (
+      isResetting ||
+      !(await confirmation.confirm(
+        'Re-inizializzare il database? Inbox, abbinamenti, override, cache e cronologia saranno cancellati. I file della libreria e le impostazioni non verranno modificati. Questa azione non è annullabile.',
+      ))
+    )
+      return;
+    const controller = new AbortController();
+    restartController.current?.abort();
+    restartController.current = controller;
+    setIsResetting(true);
+    setError(null);
+    try {
+      await resetServerDatabase(controller.signal);
+      window.location.reload();
+    } catch (requestError) {
+      if (!controller.signal.aborted) setError(errorMessage(requestError));
+    } finally {
+      if (!controller.signal.aborted) setIsResetting(false);
     }
   };
 
@@ -607,8 +631,10 @@ export const App = () => {
             <SettingsPage
               settings={serverSettings}
               isRestarting={isRestarting}
+              isResetting={isResetting}
               onSettingsChange={setServerSettings}
               onRestart={() => void restartSavedSettings()}
+              onReset={() => void resetDatabase()}
             />
           )}
         </div>

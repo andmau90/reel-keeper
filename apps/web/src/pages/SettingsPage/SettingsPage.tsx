@@ -12,17 +12,21 @@ interface SettingsPageProps {
   /** Latest settings reported by the form; drives the restart notices. */
   settings: ApiSettingsResponse | null;
   isRestarting: boolean;
+  isResetting: boolean;
   onSettingsChange: (settings: ApiSettingsResponse) => void;
   /** Restarts the server; the Riavvia button appears only when a restart is required and available. */
   onRestart: () => void;
+  onReset: () => void;
 }
 
 /** Route page for theme and server settings, with save and restart controls in the heading. */
 export const SettingsPage = ({
   settings,
   isRestarting,
+  isResetting,
   onSettingsChange,
   onRestart,
+  onReset,
 }: SettingsPageProps) => {
   const [canSaveSettings, setCanSaveSettings] = useState(false);
   const [saveCompleted, setSaveCompleted] = useState(false);
@@ -84,6 +88,30 @@ export const SettingsPage = ({
         onSaveAvailabilityChange={handleSaveAvailabilityChange}
         onSaveStatusChange={handleSaveStatusChange}
       />
+      {settings?.restartAvailable && (
+        <Surface
+          as="section"
+          aria-labelledby="database-heading"
+          className="database-reset-section"
+        >
+          <div>
+            <span className="page-eyebrow">DATI LOCALI</span>
+            <h2 id="database-heading">Re-inizializza database</h2>
+            <p className="muted-copy">
+              Cancella inbox, abbinamenti, override, cache TMDB e cronologia. I
+              file della libreria e le impostazioni non vengono modificati.
+            </p>
+          </div>
+          <Button
+            variant="danger"
+            isLoading={isResetting}
+            disabled={isResetting || isRestarting}
+            onClick={onReset}
+          >
+            Re-inizializza database
+          </Button>
+        </Surface>
+      )}
     </section>
   );
 };

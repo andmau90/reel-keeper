@@ -54,6 +54,15 @@ const TmdbTvSearchResponseSchema = z.object({
   ),
 });
 
+const TmdbMovieAlternativeTitlesSchema = z.object({
+  titles: z.array(z.object({ title: z.string() })),
+});
+
+const TmdbTvAlternativeTitlesSchema = z.object({
+  results: z.array(z.object({ title: z.string() })),
+});
+const TmdbAlternativeTitlesSchema = z.array(z.string());
+
 const TmdbTvDetailsResponseSchema = z.object({
   id: z.number().int().positive(),
   name: z.string().nullish(),
@@ -104,6 +113,7 @@ export const TmdbMovieSearchResultSchema = z.object({
   id: z.number().int().positive(),
   title: z.string().min(1),
   originalTitle: z.string(),
+  alternativeTitles: z.array(z.string()).default([]),
   year: z.number().int().nullable(),
   overview: z.string(),
   releaseDate: z.string().nullable(),
@@ -322,7 +332,11 @@ export class TmdbClient {
             Boolean(result.title?.trim()) && Boolean(result.overview?.trim()),
         ))
     ) {
-      return primaryResults;
+      return this.withAlternativeTitles(
+        primaryResults,
+        'movie',
+        normalizedQuery,
+      );
     }
 
     const englishResults = await this.fetchSearch(
@@ -330,7 +344,11 @@ export class TmdbClient {
       year,
       ENGLISH_FALLBACK_LANGUAGE,
     );
-    return mergeSearchResults(primaryResults, englishResults);
+    return this.withAlternativeTitles(
+      mergeSearchResults(primaryResults, englishResults),
+      'movie',
+      normalizedQuery,
+    );
   }
 
   /** TV counterpart of searchMovies; shows are mapped onto the movie result shape (name -> title, first air date -> release date). */
@@ -373,11 +391,71 @@ export class TmdbClient {
       (primary.length > 0 &&
         primary.every((result) => result.title && result.overview))
     )
-      return primary;
-    return mergeSearchResults(
-      primary,
-      await fetchResults(ENGLISH_FALLBACK_LANGUAGE),
+      return this.withAlternativeTitles(primary, 'tv', query.trim());
+    return this.withAlternativeTitles(
+      mergeSearchResults(
+        primary,
+        await fetchResults(ENGLISH_FALLBACK_LANGUAGE),
+      ),
+      'tv',
+      query.trim(),
     );
+  }
+
+  /**
+   * Loads provider aliases only when a search result does not already have the
+   * queried title as its localized or original title.
+   */
+  private async withAlternativeTitles(
+    results: TmdbMovieSearchResult[],
+    kind: 'movie' | 'tv',
+    query: string,
+  ): Promise<TmdbMovieSearchResult[]> {
+    const normalizedQuery = normalizeProviderTitle(query);
+    return Promise.all(
+      results.map(async (result) => {
+        if (
+          [result.title, result.originalTitle].some(
+            (title) => normalizeProviderTitle(title) === normalizedQuery,
+          )
+        ) {
+          return result;
+        }
+
+        const key = `alternative:${kind}:${result.id}`;
+        const cached = this.cache.get(key, this.now());
+        const alternativeTitles =
+          cached === undefined
+            ? await this.fetchAlternativeTitles(result.id, kind)
+            : TmdbAlternativeTitlesSchema.parse(cached);
+
+        if (cached === undefined) {
+          const now = this.now();
+          this.cache.set(key, alternativeTitles, now, now + this.cacheTtlMs);
+        }
+
+        return {
+          ...result,
+          alternativeTitles,
+        };
+      }),
+    );
+  }
+
+  private async fetchAlternativeTitles(
+    id: number,
+    kind: 'movie' | 'tv',
+  ): Promise<string[]> {
+    const payload = await this.fetchJson(
+      `https://api.themoviedb.org/3/${kind}/${id}/alternative_titles`,
+    );
+    const titles =
+      kind === 'movie'
+        ? TmdbMovieAlternativeTitlesSchema.parse(payload).titles
+        : TmdbTvAlternativeTitlesSchema.parse(payload).results;
+    return [
+      ...new Set(titles.map(({ title }) => title.trim()).filter(Boolean)),
+    ];
   }
 
   /** Fetches series-level details (mapped onto TmdbMovieDetails). */
@@ -709,6 +787,15 @@ function toSearchResult(
   });
 }
 
+function normalizeProviderTitle(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/\p{Diacritic}/gu, '')
+    .toLowerCase()
+    .replace(/[^\p{Letter}\p{Number}]+/gu, ' ')
+    .trim();
+}
+
 /**
  * Merges two language result lists by TMDB id: primary order first, then English-only
  * hits. Each field prefers the primary (localized) value. Entries without any title are dropped.
@@ -748,6 +835,12 @@ function mergeSearchResults(
       id,
       title,
       originalTitle,
+      alternativeTitles: [
+        ...new Set([
+          ...(primary?.alternativeTitles ?? []),
+          ...(english?.alternativeTitles ?? []),
+        ]),
+      ],
       year: parseReleaseYear(releaseDate),
       overview: primary?.overview || english?.overview || '',
       releaseDate,

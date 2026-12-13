@@ -123,6 +123,40 @@ describe('TmdbClient', () => {
     ]);
   });
 
+  it('loads a matched TV alias when the localized and original titles differ', async () => {
+    const urls: string[] = [];
+    const fetcher: typeof fetch = async (input) => {
+      const url = new URL(String(input));
+      urls.push(url.pathname);
+      if (url.pathname === '/3/tv/33/alternative_titles') {
+        return response({
+          results: [{ title: 'Siamo fatti così' }],
+        });
+      }
+      return response({
+        results: [
+          {
+            id: 33,
+            name: 'C’era una volta la vita',
+            original_name: 'Il était une fois… la Vie',
+            first_air_date: '1987-09-13',
+            overview: 'Una serie sul corpo umano.',
+          },
+        ],
+      });
+    };
+    const client = new TmdbClient({
+      accessToken: 'test-access-token',
+      fetcher,
+      now: () => 100,
+    });
+
+    const results = await client.searchTvShows('Siamo fatti così');
+
+    expect(results[0]?.alternativeTitles).toEqual(['Siamo fatti così']);
+    expect(urls).toContain('/3/tv/33/alternative_titles');
+  });
+
   it('caches repeated searches for the configured lifetime', async () => {
     let requestCount = 0;
     const fetcher: typeof fetch = async () => {

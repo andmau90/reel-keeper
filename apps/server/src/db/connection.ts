@@ -97,5 +97,29 @@ export function applyMigrations(database: SqliteDatabase): void {
   }
 }
 
+/**
+ * Clears mutable application state while preserving the schema and the
+ * library-root ownership setting.
+ */
+export function resetDatabase(database: SqliteDatabase): void {
+  database.transaction(() => {
+    for (const table of [
+      'recognition_jobs',
+      'metadata_state_history',
+      'inbox_move_history',
+      'operations',
+      'operation_batches',
+      'inbox_items',
+      'movie_metadata_state',
+      'candidates',
+      'movies',
+      'media_overrides',
+      'tmdb_cache',
+    ]) {
+      database.prepare(`DELETE FROM ${table}`).run();
+    }
+  })();
+}
+
 /** Re-exported connection type for modules that only need the type. */
 export type { SqliteDatabase };

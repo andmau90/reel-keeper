@@ -9,6 +9,7 @@ export {
   ServerSettingsValuesSchema,
   ApiServerInstanceSchema,
   ApiServerRestartRequestSchema,
+  ApiDatabaseResetRequestSchema,
 } from './settings.js';
 export type {
   ApiSettingsResponse,
@@ -72,6 +73,7 @@ export const ScoredMovieCandidateSchema = z.object({
     id: z.number().int().positive(),
     title: z.string().min(1),
     originalTitle: z.string().nullish().optional(),
+    alternativeTitles: z.array(z.string().min(1)).optional(),
     year: z.number().int().nullish().optional(),
     overview: z.string().optional(),
     posterPath: z.string().nullable().optional(),

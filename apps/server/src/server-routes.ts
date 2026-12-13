@@ -6,6 +6,7 @@
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import {
+  ApiDatabaseResetRequestSchema,
   ApiHealthResponseSchema,
   ApiServerRestartRequestSchema,
   ApiSettingsResponseSchema,
@@ -20,6 +21,8 @@ export interface ServerRouteOptions {
   accessPassword?: string;
   /** Gracefully stops this process; the supervisor starts its replacement. */
   restart?: () => Promise<void>;
+  /** Clears local application state, then gracefully restarts the process. */
+  resetDatabase?: () => Promise<void>;
   /** Restart-only server settings with credential-redacted responses. */
   settings?: Pick<ServerSettings, 'get' | 'update'>;
 }
@@ -89,6 +92,42 @@ export function registerServerRoutes(
         return reply.code(409).send({ error: 'Riavvio già in corso.' });
       }
       restarting = true;
+      return reply.code(202).send({ instanceId });
+    },
+  );
+
+  let resettingDatabase = false;
+  server.post<{ Body: unknown }>(
+    '/api/server/database',
+    {
+      onResponse: async (_request, reply) => {
+        if (reply.statusCode !== 202) return;
+        setImmediate(() => {
+          void options.resetDatabase?.().catch((error: unknown) => {
+            server.log.error({ err: error }, 'Database reset failed.');
+          });
+        });
+      },
+    },
+    async (request, reply) => {
+      reply.header('Cache-Control', 'no-store');
+      if (!ApiDatabaseResetRequestSchema.safeParse(request.body).success) {
+        return reply.code(400).send({
+          error: 'La re-inizializzazione richiede una conferma esplicita.',
+        });
+      }
+      if (!options.resetDatabase) {
+        return reply.code(503).send({
+          error:
+            'Re-inizializzazione non disponibile: avvia il server tramite il supervisore.',
+        });
+      }
+      if (resettingDatabase) {
+        return reply
+          .code(409)
+          .send({ error: 'Re-inizializzazione già in corso.' });
+      }
+      resettingDatabase = true;
       return reply.code(202).send({ instanceId });
     },
   );

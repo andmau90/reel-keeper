@@ -12,8 +12,6 @@ import { fileKindLabel, findPosterPath, isImagePath, mediaUrl } from './media';
 import { Button } from '../../design-system/Button/Button';
 import { Badge } from '../../design-system/Badge/Badge';
 import { Surface } from '../../design-system/Surface/Surface';
-import { ConfirmDialog } from '../../design-system/ConfirmDialog/ConfirmDialog';
-import { useConfirm } from '../../design-system/ConfirmDialog/useConfirm';
 import './DetailPage.css';
 
 interface DetailPageProps {
@@ -87,7 +85,6 @@ export const DetailPage = ({
   onDeleteMovie,
   onAccept,
 }: DetailPageProps) => {
-  const confirmation = useConfirm();
   const [isEditing, setIsEditing] = useState(false);
   if (isLoading) return <LoadingState />;
   if (!item) {
@@ -138,19 +135,10 @@ export const DetailPage = ({
           {!item.accepted && <StatusBadge status={item.status} />}
           <Button
             disabled={!item.videoPath}
-            onClick={async () => {
-              if (
-                isEditing &&
-                !(await confirmation.confirm(
-                  'Chiudere senza salvare le modifiche ai metadati?',
-                ))
-              )
-                return;
-              setIsEditing((current) => !current);
-            }}
+            onClick={() => setIsEditing(true)}
             type="button"
           >
-            {isEditing ? 'Chiudi editor' : 'Modifica metadati'}
+            Visualizza metadati
           </Button>
           {movieDeletionEnabled &&
             item.mediaType === 'movie' &&
@@ -221,6 +209,8 @@ export const DetailPage = ({
                   )}
                   canAccept={Boolean(item.videoPath)}
                   acceptingCandidateId={acceptingCandidateId}
+                  parsedTitle={item.parsedTitle}
+                  parsedYear={item.parsedYear}
                   onAccept={onAccept}
                 />
               ))}
@@ -288,13 +278,12 @@ export const DetailPage = ({
         )}
       </Surface>
       {isEditing && item.videoPath && (
-        <MetadataEditor item={item} onCancel={() => setIsEditing(false)} />
-      )}
-      {confirmation.message !== null && (
-        <ConfirmDialog
-          message={confirmation.message}
-          onCancel={() => confirmation.respond(false)}
-          onConfirm={() => confirmation.respond(true)}
+        <MetadataEditor
+          item={item}
+          nfoPath={associatedFiles.find((path) =>
+            path.toLowerCase().endsWith('.nfo'),
+          )}
+          onCancel={() => setIsEditing(false)}
         />
       )}
     </section>

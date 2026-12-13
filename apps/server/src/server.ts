@@ -8,7 +8,11 @@ import { join } from 'node:path';
 import { acceptInboxCandidate, createServer } from './index.js';
 import { createMultiLibraryServer } from './multi-library.js';
 import { loadRuntimeSettings, ServerSettings } from './settings.js';
-import { openDatabase, type SqliteDatabase } from './db/connection.js';
+import {
+  openDatabase,
+  resetDatabase as clearDatabase,
+  type SqliteDatabase,
+} from './db/connection.js';
 import { SqliteTmdbSearchCache } from './db/tmdb-search-cache.js';
 import { MovieMetadataWriter } from './filesystem/metadata-writer.js';
 import { OperationExecutor } from './filesystem/operation-executor.js';
@@ -44,11 +48,18 @@ async function runServer(): Promise<void> {
     | undefined;
   let shutdownPromise: Promise<void> | undefined;
   // Idempotent: concurrent callers share one shutdown; exit code 75 means restart.
-  const shutdown = (restart = false): Promise<void> => {
+  const shutdown = (
+    restart = false,
+    clearApplicationState = false,
+  ): Promise<void> => {
     if (!shutdownPromise) {
       shutdownPromise = (async () => {
         try {
           await server?.close();
+          if (clearApplicationState) {
+            clearDatabase(database);
+            if (tvDatabase) clearDatabase(tvDatabase);
+          }
           database.close();
           tvDatabase?.close();
           process.exitCode = restart ? 75 : 0;
@@ -168,6 +179,10 @@ async function runServer(): Promise<void> {
               process.env.REELKEEPER_SUPERVISED === '1' && process.send
                 ? () => shutdown(true)
                 : undefined,
+            resetDatabase:
+              process.env.REELKEEPER_SUPERVISED === '1' && process.send
+                ? () => shutdown(true, true)
+                : undefined,
           }),
           ...movies,
         },
@@ -181,6 +196,10 @@ async function runServer(): Promise<void> {
         restart:
           process.env.REELKEEPER_SUPERVISED === '1' && process.send
             ? () => shutdown(true)
+            : undefined,
+        resetDatabase:
+          process.env.REELKEEPER_SUPERVISED === '1' && process.send
+            ? () => shutdown(true, true)
             : undefined,
         settings,
       });

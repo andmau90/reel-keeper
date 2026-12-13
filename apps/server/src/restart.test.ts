@@ -62,4 +62,29 @@ describe('supervised restart API', () => {
       await second.close();
     }
   });
+
+  it('requires approval before resetting the database', async () => {
+    const resetDatabase = vi.fn(async () => {});
+    const server = createServer({ resetDatabase });
+    try {
+      const invalid = await server.inject({
+        method: 'POST',
+        url: '/api/server/database',
+        payload: { approved: false },
+      });
+      expect(invalid.statusCode).toBe(400);
+      expect(resetDatabase).not.toHaveBeenCalled();
+
+      const response = await server.inject({
+        method: 'POST',
+        url: '/api/server/database',
+        payload: { approved: true },
+      });
+      expect(response.statusCode).toBe(202);
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(resetDatabase).toHaveBeenCalledOnce();
+    } finally {
+      await server.close();
+    }
+  });
 });

@@ -24,17 +24,16 @@ const delay = (signal: AbortSignal) =>
  * Completes only when the instance ID changed and no settings still require a
  * restart. Throws on abort, or after 90 seconds with the last observed status.
  */
-export const restartServer = async (signal: AbortSignal): Promise<void> => {
-  const { instanceId } = await requestJson(
-    '/api/server/restart',
-    ApiServerInstanceSchema,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ approved: true }),
-      signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
-    },
-  );
+const restartFrom = async (
+  path: '/api/server/restart' | '/api/server/database',
+  signal: AbortSignal,
+): Promise<void> => {
+  const { instanceId } = await requestJson(path, ApiServerInstanceSchema, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ approved: true }),
+    signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
+  });
   const deadline = new AbortController();
   const timer = setTimeout(() => deadline.abort(), 90_000);
   const waiting = AbortSignal.any([signal, deadline.signal]);
@@ -86,3 +85,10 @@ export const restartServer = async (signal: AbortSignal): Promise<void> => {
     `Riavvio non confermato entro 90 secondi. Controlla i log del server e riprova a caricare la pagina. Ultimo stato: ${lastError}`,
   );
 };
+
+export const restartServer = async (signal: AbortSignal): Promise<void> =>
+  restartFrom('/api/server/restart', signal);
+
+/** Reinitializes application state and waits for the replacement server. */
+export const resetServerDatabase = async (signal: AbortSignal): Promise<void> =>
+  restartFrom('/api/server/database', signal);

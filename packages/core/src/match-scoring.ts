@@ -14,6 +14,8 @@ export interface MovieCandidate {
   title: string;
   /** Alternate title used when comparing a filename with metadata. */
   originalTitle?: string | null;
+  /** Other provider titles, including localized aliases used by search. */
+  alternativeTitles?: string[];
   /** Release year when the provider supplies one. */
   year?: number | null;
   /** Localized plot/overview returned by the metadata provider. */
@@ -58,10 +60,13 @@ export function scoreMovieCandidate(
   candidate: MovieCandidate,
 ): ScoredMovieCandidate {
   const titleScore = Math.max(
-    calculateTitleSimilarity(movie.title, candidate.title),
-    candidate.originalTitle
-      ? calculateTitleSimilarity(movie.title, candidate.originalTitle)
-      : 0,
+    ...[
+      candidate.title,
+      candidate.originalTitle,
+      ...(candidate.alternativeTitles ?? []),
+    ]
+      .filter((title): title is string => Boolean(title))
+      .map((title) => calculateTitleSimilarity(movie.title, title)),
   );
   const yearMatch: YearMatch =
     movie.year === null || candidate.year == null

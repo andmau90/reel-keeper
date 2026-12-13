@@ -59,6 +59,9 @@ export const ApiServerRestartRequestSchema = z.strictObject({
   approved: z.literal(true),
 });
 
+/** Requires approval before clearing local application state and restarting. */
+export const ApiDatabaseResetRequestSchema = ApiServerRestartRequestSchema;
+
 /** Describes a redacted server settings response. */
 export type ApiSettingsResponse = z.infer<typeof ApiSettingsResponseSchema>;
 /** Describes an explicitly approved preference update. */

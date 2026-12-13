@@ -79,6 +79,8 @@ export interface ServerOptions {
   accessPassword?: string;
   /** Gracefully stops this process; the supervisor starts its replacement. */
   restart?: () => Promise<void>;
+  /** Clears local application state, then gracefully restarts the process. */
+  resetDatabase?: () => Promise<void>;
   /** Restart-only server settings with credential-redacted responses. */
   settings?: Pick<ServerSettings, 'get' | 'update'>;
   /** SQLite database containing persistent inbox items. */
