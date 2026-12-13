@@ -4,22 +4,31 @@ import {
   type ApiInboxListResponse,
 } from '@reelkeeper/shared';
 
+/** Minimal schema contract, satisfied by any Zod schema. */
 interface ApiParser<T> {
   parse(value: unknown): T;
 }
 
+/** Error raised for non-2xx API responses, carrying the server's message. */
 export class ApiRequestError extends Error {
   constructor(
     message: string,
+    /** Machine-readable reason; `destination_exists` means the target path is already taken. */
     readonly code?: 'destination_exists',
   ) {
     super(message);
   }
 }
 
+/** Extracts a displayable message from any thrown value. */
 export const errorMessage = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
 
+/**
+ * Fetches JSON and validates the body with `schema`.
+ * Non-OK responses throw {@link ApiRequestError} using the API error payload,
+ * or a generic Italian message when the payload is not recognised.
+ */
 export const requestJson = async <T>(
   url: string,
   schema: ApiParser<T>,

@@ -1,9 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ApiReplacementPreview } from '@reelkeeper/shared';
 
+/** User decision on a replacement comparison. */
 export type ReplacementChoice = 'keep_original' | 'replace' | 'cancel';
 
-/** Asynchronously collects the user's decision on a replacement comparison. */
+/**
+ * Asynchronously collects the user's decision on a replacement comparison.
+ * `choose` opens the dialog via `preview` and resolves on `respond`; a second
+ * concurrent request, or unmounting, resolves as `cancel`.
+ */
 export const useReplacementChoice = () => {
   const [preview, setPreview] = useState<ApiReplacementPreview | null>(null);
   const resolveRef = useRef<((choice: ReplacementChoice) => void) | null>(null);

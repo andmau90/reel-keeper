@@ -4,10 +4,16 @@ import './Alert.css';
 
 interface AlertProps extends HTMLAttributes<HTMLDivElement> {
   tone?: 'danger' | 'success' | 'info' | 'warning';
+  /** Shows a dismiss button when provided. */
   onDismiss?: () => void;
+  /** Accessible name of the dismiss button. */
   dismissLabel?: string;
 }
 
+/**
+ * Inline message banner. The default role is `alert` for the `danger` tone and
+ * `status` otherwise.
+ */
 export const Alert = ({
   tone = 'info',
   onDismiss,

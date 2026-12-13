@@ -5,9 +5,11 @@ interface PageHeadingProps {
   eyebrow: string;
   title: string;
   description: string;
+  /** Optional action area (e.g. a button) shown beside the heading. */
   children?: ReactNode;
 }
 
+/** Page title block with eyebrow, description and optional actions. */
 export const PageHeading = ({
   eyebrow,
   title,

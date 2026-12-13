@@ -15,9 +15,14 @@ interface InboxPageProps {
   items: ApiInboxItem[];
   isLoading: boolean;
   onOpen: (id: string) => void;
+  /** Shows the "Riprova tutti gli errori" button when provided. */
   onRetry?: () => void;
 }
 
+/**
+ * Route page listing inbox items that still need work (not missing, organized
+ * or accepted), newest first, with text and status filtering done client-side.
+ */
 export const InboxPage = ({
   items,
   isLoading,

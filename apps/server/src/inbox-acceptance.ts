@@ -1,3 +1,9 @@
+/**
+ * Acceptance of a TMDB candidate for an inbox item, shared by the manual
+ * endpoint and the watcher's automatic path: write NFO/artwork, then organize
+ * (move) the files. It is all-or-nothing: if a later step fails, earlier
+ * batches (metadata, trash replacement) are undone through the executor.
+ */
 import { lstat } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
@@ -31,9 +37,11 @@ export class MoviePlacementReviewError extends Error {
   }
 }
 
+/** Writer surface needed here; refresh/refreshEpisode are optional so tests can stub them. */
 type AcceptanceMetadataWriter = Pick<MovieMetadataWriter, 'read' | 'edit'> &
   Partial<Pick<MovieMetadataWriter, 'refresh' | 'refreshEpisode'>>;
 
+/** Services the acceptance flow depends on. */
 interface AcceptanceOptions {
   database: SqliteDatabase;
   libraryRoot: string;
@@ -45,6 +53,7 @@ interface AcceptanceOptions {
   inboxEvents?: InboxEventBus;
 }
 
+/** Approved request; organize defaults to true, replaceExisting trashes the occupying copy first. */
 interface AcceptanceRequest {
   tmdbId: number;
   approved: true;
@@ -72,6 +81,7 @@ export async function acceptInboxCandidate(
   request: AcceptanceRequest,
 ) {
   const replacement: ReplacementState = { batchId: null };
+  // Runs under the library lock, re-reading the item so a stale snapshot is never used.
   const accept = async () => {
     const current = getInboxItem(options.database, item.id);
     if (!current?.videoPath || current.status === 'missing')
@@ -80,6 +90,8 @@ export async function acceptInboxCandidate(
       const info = await lstat(
         await resolveSafeLibraryPath(options.libraryRoot, current.videoPath),
       );
+      // Episodes are only accepted once the file is unchanged since the watcher
+      // fingerprinted it (size and mtime), i.e. it has finished copying.
       const signature = JSON.stringify([
         { path: current.videoPath, size: info.size, mtimeMs: info.mtimeMs },
       ]);
@@ -96,6 +108,7 @@ export async function acceptInboxCandidate(
         replacement,
       );
     } catch (error) {
+      // Any failure restores the copy that was moved to the trash to make room.
       if (replacement.batchId && options.operationExecutor) {
         try {
           await options.operationExecutor.undoBatch(replacement.batchId);
@@ -286,6 +299,11 @@ async function trashExistingFiles(
   }
 }
 
+/**
+ * The acceptance steps without locking. Episodes go through refreshEpisode; movies
+ * are pre-planned first (so a bad placement fails before anything is written),
+ * then metadata is written, then files are moved. A failed move undoes the metadata batch.
+ */
 async function acceptInboxCandidateUnlocked(
   options: AcceptanceOptions,
   item: InboxItem,
@@ -370,6 +388,8 @@ async function acceptInboxCandidateUnlocked(
         request.tmdbId,
       );
       const folderName = first.folderName;
+      // Replacement is the only way past a destination collision, and only when the
+      // caller asked for it; otherwise the placement is refused untouched.
       let plan = first.plan;
       if (
         plan.status === 'review' &&
@@ -452,6 +472,10 @@ async function acceptInboxCandidateUnlocked(
   }
 }
 
+/**
+ * Records a move so undo can restore the inbox row, then points the row at the new path.
+ * stable_intervals is set to 3 so the moved file is not treated as still changing.
+ */
 function recordInboxMove(
   database: SqliteDatabase,
   item: InboxItem,
@@ -493,6 +517,11 @@ function recordInboxMove(
   })();
 }
 
+/**
+ * Moves a movie into its folder and updates inbox and metadata-state rows in one
+ * transaction, saving the previous values for undo. If persisting fails, the
+ * filesystem move is undone so rows and files never disagree.
+ */
 async function organizeInboxItem(
   database: SqliteDatabase,
   libraryRoot: string,

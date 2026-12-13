@@ -1,8 +1,15 @@
+/**
+ * Dependency-free reader of technical video metadata. Parses just enough of the
+ * MP4/QuickTime (ISO boxes) and Matroska/WebM (EBML) structures to report
+ * duration, codecs and tracks. Only the header/metadata blocks are read (capped
+ * at 32 MiB), never the whole file; failures degrade to an 'unreadable' result.
+ */
 import { open, lstat } from 'node:fs/promises';
 import type { FileHandle } from 'node:fs/promises';
 import { basename, extname } from 'node:path';
 import type { ApiVideoFileInfo } from '@reelkeeper/shared';
 
+/** The container-derived part of ApiVideoFileInfo. */
 type TechnicalInfo = Pick<
   ApiVideoFileInfo,
   'container' | 'durationSeconds' | 'video' | 'audioTracks' | 'subtitleTracks'
@@ -11,6 +18,8 @@ type TechnicalInfo = Pick<
 /** Largest metadata block (MP4 moov, Matroska Info/Tracks) read into memory. */
 const MAX_METADATA_BYTES = 32 * 1024 * 1024;
 
+// Codec tables map MP4 sample-entry FourCCs and Matroska codec ids to display names;
+// unknown identifiers are shown as-is.
 const VIDEO_CODECS: Record<string, string> = {
   avc1: 'H.264',
   avc3: 'H.264',
@@ -65,6 +74,7 @@ const codecName = (
   raw: string | null,
 ): string | null => (raw ? (table[raw] ?? raw) : null);
 
+/** Reads up to length bytes at position; the result is shorter near end of file. */
 const readRange = async (
   handle: FileHandle,
   position: number,
@@ -75,6 +85,7 @@ const readRange = async (
   return buffer.subarray(0, bytesRead);
 };
 
+/** Per-track facts gathered from an MP4 trak box. */
 interface Mp4Track {
   type: string;
   width: number;
@@ -88,6 +99,10 @@ interface Mp4Track {
   samples: number;
 }
 
+/**
+ * Iterates the sibling boxes in [start, end), handling 64-bit sizes and size 0
+ * (extends to the end). A malformed size stops iteration instead of reading out of bounds.
+ */
 const forEachMp4Box = (
   buffer: Buffer,
   start: number,
@@ -112,6 +127,7 @@ const forEachMp4Box = (
   }
 };
 
+/** Decodes the packed ISO-639-2 language of an mdhd box; undetermined becomes null. */
 const mp4Language = (packed: number): string | null => {
   if (packed === 0 || packed === 0x7fff) return null;
   const letters = [10, 5, 0].map((shift) =>
@@ -121,6 +137,7 @@ const mp4Language = (packed: number): string | null => {
   return code === 'und' ? null : code;
 };
 
+/** Extracts dimensions, timescale, language, sample format and sample count (used for the frame rate) from a trak box. */
 const parseMp4Track = (
   buffer: Buffer,
   start: number,
@@ -189,6 +206,7 @@ const parseMp4Track = (
   return track;
 };
 
+/** Walks top-level boxes to find moov and reads only that box; returns null if absent or oversized. */
 const probeMp4 = async (
   handle: FileHandle,
   size: number,
@@ -219,6 +237,7 @@ const probeMp4 = async (
   return null;
 };
 
+/** Builds technical info from a moov box; the frame rate is samples divided by track duration. */
 const describeMp4 = (moov: Buffer, brand: string): TechnicalInfo => {
   let durationSeconds: number | null = null;
   const tracks: Mp4Track[] = [];
@@ -272,12 +291,14 @@ const describeMp4 = (moov: Buffer, brand: string): TechnicalInfo => {
   };
 };
 
+/** An EBML element's payload range within the buffer it was parsed from. */
 interface EbmlElement {
   id: number;
   start: number;
   end: number;
 }
 
+/** Reads an EBML element id (the length marker bits are kept, ids are up to 4 bytes). */
 const readEbmlId = (buffer: Buffer, offset: number) => {
   const first = buffer[offset];
   if (first === undefined || first === 0) return null;
@@ -289,6 +310,7 @@ const readEbmlId = (buffer: Buffer, offset: number) => {
   return { id, length };
 };
 
+/** Reads a variable-length EBML size; an all-ones value means unknown size (value null). */
 const readEbmlSize = (buffer: Buffer, offset: number) => {
   const first = buffer[offset];
   if (first === undefined || first === 0) return null;
@@ -304,6 +326,7 @@ const readEbmlSize = (buffer: Buffer, offset: number) => {
   return { value: unknown ? null : value, length };
 };
 
+/** Lists the child elements in a range; unknown-size elements extend to the parent's end. */
 const ebmlChildren = (
   buffer: Buffer,
   start: number,
@@ -342,6 +365,7 @@ const ebmlFloat = (buffer: Buffer, element: EbmlElement): number | null => {
 const ebmlString = (buffer: Buffer, element: EbmlElement): string =>
   buffer.toString('utf8', element.start, element.end).replace(/\0+$/, '');
 
+// EBML element ids of the Matroska elements this probe reads.
 const MKV = {
   ebml: 0x1a45dfa3,
   docType: 0x4282,
@@ -365,6 +389,11 @@ const MKV = {
   channels: 0x9f,
 } as const;
 
+/**
+ * Reads the EBML header, then scans Segment children until Info and Tracks are
+ * found, stopping at the first Cluster (media data) so large files are not read.
+ * Duration is Info.Duration x TimecodeScale (default 1 ms) converted to seconds.
+ */
 const probeMatroska = async (
   handle: FileHandle,
   size: number,

@@ -1,3 +1,7 @@
+/**
+ * Builds the TV view of a library scan: episodes grouped into series and
+ * seasons using inbox state, accepted TMDB matches and episode NFO titles.
+ */
 import { readFile } from 'node:fs/promises';
 import { extname } from 'node:path';
 import { parseEpisodeFilename } from '@reelkeeper/core';
@@ -43,6 +47,9 @@ export async function listLibrarySeries(
       (result) => result.candidate.id === item.acceptedTmdbId,
     )?.candidate;
     const best = item?.candidates[0];
+    // A series is named by the accepted match, else by the top candidate only when
+    // it clears the automatic-acceptance bar (score > 90, not an ambiguous series);
+    // otherwise by the parsed filename.
     const selected =
       accepted ??
       (best && best.score > 90 && item?.reviewReason !== 'ambiguous_series'

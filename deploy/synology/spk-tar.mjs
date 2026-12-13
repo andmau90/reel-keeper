@@ -1,20 +1,30 @@
+/**
+ * Minimal deterministic tar/gzip writer used by build-spk.mjs (no external
+ * tools, so packaging works on Windows). Output is reproducible: fixed
+ * root ownership, caller-supplied mtime, no gzip timestamp, and PAX headers for
+ * names over 100 bytes.
+ */
 import { Buffer } from 'node:buffer';
 import { lstat, readdir, readFile, readlink } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { gzipSync } from 'node:zlib';
 
+// Tar stores data in 512-byte blocks.
 const BLOCK = 512;
 
+/** Fixed-width, NUL-padded text field. */
 function field(value, length) {
   const buffer = Buffer.alloc(length);
   buffer.write(value, 'utf8');
   return buffer;
 }
 
+/** Zero-padded octal number field, as tar headers require. */
 function octal(value, length) {
   return field(value.toString(8).padStart(length - 1, '0'), length);
 }
 
+/** Builds one 512-byte ustar header; the checksum is computed with its own field as spaces. */
 function header({ name, mode, size, mtime, type, linkname = '' }) {
   const buffer = Buffer.alloc(BLOCK);
   field(name.slice(0, 100), 100).copy(buffer, 0);
@@ -35,6 +45,7 @@ function header({ name, mode, size, mtime, type, linkname = '' }) {
   return buffer;
 }
 
+/** Pads data with zeros up to a block boundary. */
 function padded(data) {
   const remainder = data.length % BLOCK;
   return remainder
@@ -42,6 +53,7 @@ function padded(data) {
     : data;
 }
 
+/** PAX extended record "<len> key=value\n"; the length counts its own digits. */
 function paxRecord(key, value) {
   const body = ` ${key}=${value}\n`;
   let length = Buffer.byteLength(body) + 1;

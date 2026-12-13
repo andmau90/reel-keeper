@@ -1,10 +1,19 @@
+/**
+ * Pure TV episode filename parser. Recognizes SxxEyy, NxMM, dated and
+ * absolute numbering and reuses the movie title parser for the show name.
+ */
 import { parseMovieFilename, type ParsedMovieName } from './filename-parser.js';
 
+/** Parsed episode filename: movie-style title/year data plus episode numbering. */
 export interface ParsedEpisodeName extends ParsedMovieName {
+  /** Season number; 0 for specials and for date/absolute numbering. */
   season: number;
+  /** Episode number; the absolute number (or 1) when no SxxEyy token exists. */
   episode: number;
   reviewReason: 'ambiguous_year' | 'missing_year' | null;
+  /** True when the name continues with another episode token (e.g. S01E01E02). */
   multipleEpisodes: boolean;
+  /** Which numbering scheme matched. */
   numbering: 'season_episode' | 'date' | 'absolute';
   date?: string;
   absoluteEpisode?: number;

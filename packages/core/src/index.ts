@@ -1,3 +1,8 @@
+/**
+ * Public entry point of the pure domain core: filename/episode parsing, TMDB
+ * candidate scoring and placement planning. Nothing here touches the
+ * filesystem or the network, so it is safe to run anywhere.
+ */
 export { parseMovieFilename } from './filename-parser.js';
 export { parseEpisodeFilename, episodeCode } from './episode-parser.js';
 export type { ParsedEpisodeName } from './episode-parser.js';

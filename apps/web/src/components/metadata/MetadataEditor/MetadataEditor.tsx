@@ -23,10 +23,16 @@ import { useConfirm } from '../../../design-system/ConfirmDialog/useConfirm';
 import './MetadataEditor.css';
 
 interface MetadataEditorProps {
+  /** Inbox item whose movie metadata is edited; its candidates feed the TMDB selector. */
   item: ApiInboxItem;
   onCancel: () => void;
 }
 
+/**
+ * Manual Kodi NFO metadata editor for a movie. Editing a field locks it
+ * automatically so later refreshes keep the value. Saving needs confirmation
+ * and creates an undoable history entry; closing with unsaved changes asks first.
+ */
 export const MetadataEditor = ({ item, onCancel }: MetadataEditorProps) => {
   const confirmation = useConfirm();
   const tmdbSelectId = useId();

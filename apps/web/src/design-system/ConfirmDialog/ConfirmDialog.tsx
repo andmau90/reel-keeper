@@ -8,6 +8,11 @@ interface ConfirmDialogProps {
   onCancel: () => void;
 }
 
+/**
+ * Modal yes/no confirmation (Italian copy) built on a native `<dialog>`.
+ * Focus starts on "Annulla" and returns to the previous element on close;
+ * Escape counts as cancel. Usually driven by {@link useConfirm}.
+ */
 export const ConfirmDialog = ({
   message,
   onConfirm,

@@ -1,3 +1,7 @@
+/**
+ * Safe resolution of library-relative paths: every segment is checked with
+ * lstat so symlinks are never followed and paths cannot leave the library root.
+ */
 import { lstat, realpath } from 'node:fs/promises';
 import { resolve } from 'node:path';
 
@@ -33,6 +37,8 @@ export async function resolveSafeLibraryPath(
         throw new Error(`Unsafe library path: ${path}`);
       }
     } catch (error) {
+      // A missing segment is fine (destination not created yet); the rest of the
+      // path is resolved lexically under the real root.
       if (
         error instanceof Error &&
         'code' in error &&

@@ -4,12 +4,16 @@ import './AppSidebar.css';
 
 interface AppSidebarProps {
   activeSection: 'inbox' | 'library' | 'history' | 'settings';
+  /** Highlights a library sub-item; `null` outside the library. */
   activeLibraryCategory: 'movies' | 'tv' | null;
+  /** Number shown on the Inbox badge (items still needing attention). */
   inboxCount: number;
   isConnected: boolean;
+  /** Receives an app path; navigation is client-side. */
   onNavigate: (path: string) => void;
 }
 
+/** Sidebar navigation; the library sub-menu is shown only inside the library section. */
 export const AppSidebar = ({
   activeSection,
   activeLibraryCategory,

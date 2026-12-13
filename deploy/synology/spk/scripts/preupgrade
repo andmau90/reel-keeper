@@ -1,2 +1,3 @@
 #!/bin/sh
+# DSM pre-upgrade hook: nothing to do.
 exit 0

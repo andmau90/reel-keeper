@@ -3,10 +3,12 @@ import { Checkbox } from '../../../design-system/Checkbox/Checkbox';
 import './MetadataLocks.css';
 
 interface MetadataLocksProps {
+  /** Fields currently protected from being overwritten by future updates. */
   lockedFields: KodiNfoField[];
   onToggle: (field: KodiNfoField, checked: boolean) => void;
 }
 
+/** Lockable fields; includes `rating`, which has no editable input. */
 const fields: Array<{ field: KodiNfoField; label: string }> = [
   { field: 'title', label: 'Titolo' },
   { field: 'originalTitle', label: 'Titolo originale' },
@@ -22,6 +24,7 @@ const fields: Array<{ field: KodiNfoField; label: string }> = [
   { field: 'rating', label: 'Valutazione TMDB' },
 ];
 
+/** Checkbox group for locking metadata fields against later automatic updates. */
 export const MetadataLocks = ({
   lockedFields,
   onToggle,

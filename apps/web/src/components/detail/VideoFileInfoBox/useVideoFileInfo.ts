@@ -10,6 +10,7 @@ interface VideoFileInfoState {
   error: string | null;
 }
 
+/** Loading state of {@link useVideoFileInfo}. */
 export interface UseVideoFileInfoResult {
   file: ApiVideoFileInfo | null;
   error: string | null;

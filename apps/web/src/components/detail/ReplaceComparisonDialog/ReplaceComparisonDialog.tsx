@@ -6,6 +6,7 @@ import './ReplaceComparisonDialog.css';
 
 interface ReplaceComparisonDialogProps {
   preview: ApiReplacementPreview;
+  /** Season/episode label appended to titles, or null for movies. */
   episodeLabel: string | null;
   onCancel: () => void;
   /** Accepts the left side: keeps the original and trashes the new copy. */
@@ -14,6 +15,10 @@ interface ReplaceComparisonDialogProps {
   onAcceptRight: () => void;
 }
 
+/**
+ * Side-by-side comparison shown when the destination already exists. Nothing is
+ * changed until the user picks a side; both outcomes are recoverable from the history.
+ */
 export const ReplaceComparisonDialog = ({
   preview,
   episodeLabel,

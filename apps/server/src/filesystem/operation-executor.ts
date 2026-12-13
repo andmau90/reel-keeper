@@ -1,3 +1,11 @@
+/**
+ * The only component that changes library files. Every approved plan becomes a
+ * batch of operations persisted in SQLite before anything is touched, applied in
+ * order, and rolled back in reverse on failure. Completed batches can be undone
+ * and interrupted ones are reconciled at startup. Paths are library-relative,
+ * must stay under the root and may never go through symlinks. Deleting is a
+ * move into .reelkeeper-trash (done by callers), so it stays reversible.
+ */
 import { createHash, randomUUID } from 'node:crypto';
 import {
   lstat,
@@ -22,6 +30,11 @@ import type { ApiHistoryBatch } from '@reelkeeper/shared';
 import type { MovieMovePlan, PlannedFileOperation } from '@reelkeeper/core';
 import type { SqliteDatabase } from '../db/connection.js';
 
+/**
+ * Persisted operations row. Batch states: pending -> completed; on failure
+ * failed (rolled back) or partial_failure (rollback incomplete); undoing ->
+ * undone or partial_undo, which can be retried.
+ */
 interface StoredOperation {
   id: string;
   type: 'mkdir' | 'move' | 'rename' | 'write_nfo' | 'write_image';
@@ -35,6 +48,7 @@ interface StoredOperation {
   output_hash: string | null;
 }
 
+/** A file write (NFO or image) executed with the same batch machinery as moves. */
 interface ExecutableWrite {
   type: 'write_nfo' | 'write_image';
   from?: undefined;
@@ -45,6 +59,7 @@ interface ExecutableWrite {
 
 type ExecutableOperation = PlannedFileOperation | ExecutableWrite;
 
+/** Backup and hash facts about a write, stored so undo can verify the file is untouched. */
 interface WriteEffects {
   backupPath: string | null;
   backupExists: boolean;
@@ -52,12 +67,14 @@ interface WriteEffects {
   outputHash: string;
 }
 
+/** Compact description of an operation returned to callers. */
 interface OperationSummary {
   type: ExecutableOperation['type'];
   from?: string;
   to: string;
 }
 
+/** One metadata file to write, with its library-relative path. */
 export interface MetadataFileWrite {
   type: 'write_nfo' | 'write_image';
   path: string;
@@ -104,7 +121,7 @@ export class OperationExecutor {
   /**
    * Reconciles batches left in transitional states by an interrupted process.
    *
-   * Completed operations are reversed in reverse order. The batch is marked
+   * Crash recovery: runs at startup, before the watcher. Completed operations are reversed in reverse order. The batch is marked
    * undone when recovery succeeds, or partial_undo when filesystem conflicts
    * prevent a complete rollback.
    */
@@ -228,6 +245,7 @@ export class OperationExecutor {
     return this.executeOperations(operations);
   }
 
+  /** Applies a move plan and file writes as one batch, so one undo reverts both. Review plans are refused. */
   async applyPlanWithWrites(
     plan: MovieMovePlan,
     writes: MetadataFileWrite[],
@@ -304,6 +322,13 @@ export class OperationExecutor {
     );
   }
 
+  /**
+   * Core of every change. Validates all paths up front, persists the whole batch as
+   * pending in one transaction (so a crash leaves a record to reconcile), then
+   * applies operations one by one, marking each completed. On failure the failed
+   * operation is flagged and applied ones are undone in reverse; the batch ends as
+   * failed, or partial_failure if rollback itself failed.
+   */
   private async executeOperations(
     operations: ExecutableOperation[],
   ): Promise<OperationBatchResult> {
@@ -514,6 +539,8 @@ export class OperationExecutor {
       )
       .all(batchId);
 
+    // Shared series/season metadata (tvshow.nfo, artwork) may only be removed once
+    // no newer episode relies on it, otherwise undo would orphan those episodes.
     const episodeState = this.database
       .prepare<[string], { path: string }>(
         `SELECT COALESCE(current_video_path, video_path) AS path
@@ -603,6 +630,11 @@ export class OperationExecutor {
     return { batchId, status: 'undone' };
   }
 
+  /**
+   * Before overwriting a file, copies it to backups/<batch>/<operation>.bak in the
+   * application data directory (never in the library) and records its hash.
+   * Refuses to write over symlinks or non-files.
+   */
   private async prepareWrite(
     root: string,
     operation: ExecutableWrite,
@@ -647,6 +679,7 @@ export class OperationExecutor {
     };
   }
 
+  /** Performs one operation, re-checking at execution time that nothing appeared at the destination and no symlink is moved. */
   private async applyOperation(
     root: string,
     operation: ExecutableOperation,
@@ -692,6 +725,7 @@ export class OperationExecutor {
     await renameSafely(source, destination, caseOnly);
   }
 
+  /** Guards against concurrent edits: the file must still match the backed-up hash (or still not exist) before it is replaced. */
   private async writeAtomically(
     root: string,
     operation: ExecutableWrite,
@@ -718,6 +752,7 @@ export class OperationExecutor {
     await writeBytesAtomically(destination, toBuffer(operation.content));
   }
 
+  /** Reverses one completed operation; refuses to proceed if the original path is occupied or a symlink is involved. */
   private async undoOperation(
     root: string,
     operation: StoredOperation,
@@ -764,6 +799,10 @@ export class OperationExecutor {
     await renameSafely(destination, source, caseOnly);
   }
 
+  /**
+   * Reverts a write only if the file still has the hash we produced, so later user
+   * edits are never overwritten. Restores the verified backup, or deletes a newly created file.
+   */
   private async undoWrite(
     root: string,
     destination: string,
@@ -810,6 +849,7 @@ export class OperationExecutor {
     await writeBytesAtomically(destination, backup);
   }
 
+  /** Restores the movie_metadata_state row (accepted match and locks) saved when the batch ran. */
   private restoreMetadataState(batchId: string): void {
     interface MetadataStateBackup {
       video_path: string;
@@ -872,6 +912,7 @@ export class OperationExecutor {
     restore();
   }
 
+  /** Restores the inbox row (paths, signature, status) as it was before the batch moved the file. */
   private restoreInboxMoveState(batchId: string): void {
     interface InboxMoveBackup {
       inbox_id: string;
@@ -921,6 +962,10 @@ export class OperationExecutor {
   }
 }
 
+/**
+ * Renames, using a temporary intermediate name for case-only changes (needed on
+ * case-insensitive filesystems); restores the original name if the second step fails.
+ */
 async function renameSafely(
   source: string,
   destination: string,
@@ -955,6 +1000,7 @@ async function renameSafely(
   }
 }
 
+/** Every ancestor directory of a library path must be a real directory, not a symlink. */
 async function assertSafeParent(
   root: string,
   relativePath: string,
@@ -972,6 +1018,7 @@ async function assertSafeParent(
   }
 }
 
+/** Backup paths must be exactly backups/<batch>/<file>; existing ancestors may not be symlinks. */
 async function assertSafeBackupParent(
   root: string,
   relativePath: string,
@@ -1007,6 +1054,7 @@ async function assertSafeBackupParent(
   }
 }
 
+/** Resolves a backup path inside the data directory, rejecting anything that escapes it. */
 function resolveBackupPath(root: string, relativePath: string): string {
   const segments = relativePath.split('/');
   if (
@@ -1034,6 +1082,7 @@ function resolveBackupPath(root: string, relativePath: string): string {
   return absolutePath;
 }
 
+/** Resolves a library-relative path to absolute, rejecting anything outside the library root. */
 function resolveLibraryPath(root: string, relativePath: string): string {
   const segments = validateRelativePath(relativePath);
   const absolutePath = resolve(root, ...segments);
@@ -1048,6 +1097,7 @@ function resolveLibraryPath(root: string, relativePath: string): string {
   return absolutePath;
 }
 
+/** Rejects empty, backslash, dot, parent and drive-letter segments. */
 function validateRelativePath(relativePath: string): string[] {
   const segments = relativePath.split('/');
   if (
@@ -1078,6 +1128,7 @@ async function pathExists(absolutePath: string): Promise<boolean> {
   }
 }
 
+/** True when two paths differ only by letter case. */
 function isCaseOnlyRename(from: string, to: string): boolean {
   return (
     from !== to &&
@@ -1093,6 +1144,10 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/**
+ * Structural checks on an operation: writes carry no source and valid content;
+ * moves need a source; mkdir is limited to a series/movie folder or a direct Season NN folder.
+ */
 function validateOperationShape(operation: ExecutableOperation): void {
   if (isWriteOperation(operation)) {
     if (operation.from !== undefined) {
@@ -1136,6 +1191,7 @@ function validateOperationShape(operation: ExecutableOperation): void {
   }
 }
 
+/** Builds the in-memory record used for rollback of an applied operation. */
 function toStoredOperation(
   row: {
     id: string;
@@ -1183,6 +1239,7 @@ function hashBytes(content: Uint8Array): string {
   return createHash('sha256').update(content).digest('hex');
 }
 
+/** Writes via an exclusive temp file in the same directory then renames, so readers never see partial content. */
 async function writeBytesAtomically(
   destination: string,
   content: Uint8Array,

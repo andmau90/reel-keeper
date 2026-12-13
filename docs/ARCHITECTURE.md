@@ -15,6 +15,92 @@ ReelKeeper does not play videos. After stable-file recognition, a best-candidate
 score strictly greater than 90% authorizes automatic metadata writes and movie
 organization through the same acceptance flow used by the API.
 
+## System overview
+
+```mermaid
+flowchart LR
+  subgraph Clients
+    B[Browser<br/>React UI]
+    D[DSM desktop<br/>native admin panel]
+  end
+  subgraph NAS["Synology NAS (SPK)"]
+    L["launcher.mjs<br/>port 3001<br/>static UI + /api proxy + /package-admin"]
+    CGI["dsm-bridge.mjs<br/>(CGI under /webman/3rdparty)"]
+    SUP["supervisor.ts<br/>restart on exit 75"]
+    API["server.ts<br/>Fastify API :3000 (loopback)"]
+    DB[("SQLite<br/>REELKEEPER_DATA_DIR")]
+    FS[["Movie / TV library roots"]]
+  end
+  TMDB[(TMDB API)]
+
+  B -- "HTTP /, /api, SSE" --> L
+  L -- "/api" --> API
+  D -- "session + SynoToken" --> CGI
+  CGI -- "admin API (loopback)" --> L
+  L -- "spawns" --> SUP --> API
+  API --> DB
+  API -- "scan, move, write NFO/artwork" --> FS
+  API -- "search, details, images" --> TMDB
+```
+
+The same server runs without the SPK: `pnpm dev:server` starts the supervisor and
+`apps/web` proxies `/api` to it. The launcher, CGI bridge and DSM window exist
+only in the Synology package (see [DSM package](#dsm-package)).
+
+### From a file on disk to organized metadata
+
+```mermaid
+flowchart TD
+  A[Library scan<br/>scanLibrary, every poll] --> B{Already organized?<br/>Title year folder + NFO}
+  B -- yes --> O[status organized<br/>no TMDB lookup]
+  B -- no --> C[observing<br/>size and mtime sampled]
+  C -- "unchanged for N polls" --> Q[queued]
+  Q --> R[processing<br/>parse name + TMDB search + score]
+  R -- "no match / ambiguous / bad name" --> NR[needs_review]
+  R -- candidates --> CF[candidates_found]
+  R -- failure --> ER[error]
+  CF -- "best score strictly above 90%<br/>and automatic writes on" --> AC
+  CF -- "user accepts a candidate" --> AC
+  NR -- "rematch / manual choice" --> CF
+  AC["acceptInboxCandidate<br/>plan, write NFO + artwork, move files"] --> EX[OperationExecutor<br/>approved batch, backups, rollback]
+  EX --> H[(operation history)]
+  H -- "Undo (reverse order,<br/>refuses to overwrite user edits)" --> EX
+```
+
+An item becomes `missing` when a scan no longer finds its file; a scan that finds
+no videos at all is only trusted after three consecutive empty results, to
+survive an unmounted share (see [Scan safeguards](#scan-safeguards)). Every filesystem write goes
+through `OperationExecutor`; nothing else moves or overwrites library files.
+
+### Who owns what
+
+| Layer             | Owns                                                        | Must not                                   |
+| ----------------- | ----------------------------------------------------------- | ------------------------------------------ |
+| `packages/shared` | Zod schemas and inferred API types                          | contain logic or I/O                       |
+| `packages/core`   | filename parsing, scoring inputs, placement planning (pure) | touch the filesystem or network            |
+| `apps/server`     | Fastify routes, SQLite, TMDB, watcher, executor, NFO writer | duplicate API schemas                      |
+| `apps/web`        | React UI, browser state, design system                      | call the filesystem or TMDB directly       |
+| `deploy/synology` | SPK build, launcher, admin page, native DSM window, scripts | bypass the API's approval and safety rules |
+
+### Source map of the server
+
+| Module                             | Responsibility                                                       |
+| ---------------------------------- | -------------------------------------------------------------------- |
+| `server.ts`                        | Builds the dependency graph, one pipeline per library root           |
+| `multi-library.ts`                 | Fronts the movie and TV apps with the single API the UI expects      |
+| `index.ts`                         | Inbox, library, artwork/media and deletion routes                    |
+| `history-routes.ts`                | History, undo and the SSE stream                                     |
+| `server-routes.ts`, `settings.ts`  | Access control, health, restart, restart-only settings               |
+| `config.ts`                        | Environment parsing and path invariants                              |
+| `recognizer.ts`, `tmdb-client.ts`  | Name parsing, TMDB search, scoring and caching                       |
+| `inbox-acceptance.ts`              | Acceptance: plan, metadata writes, move, trash handling              |
+| `filesystem/library-scanner.ts`    | Bounded, symlink-safe scan of a library root                         |
+| `filesystem/library-watcher.ts`    | Polling, stability sampling, recognition queue, inbox state machine  |
+| `filesystem/operation-executor.ts` | Reversible batches, backups, crash recovery, undo                    |
+| `filesystem/metadata-writer.ts`    | Kodi NFO and artwork merge/refresh for movies and episodes           |
+| `kodi-nfo.ts`                      | NFO reading and writing that preserves unknown XML and locked fields |
+| `inbox-events.ts`                  | Event bus and the library-wide lock that serializes writers          |
+
 ## TV pipeline
 
 The core episode parser recognizes `S01E01` and `1x01`, including season-zero
@@ -180,6 +266,58 @@ go to the owning library by id; path-based delete requests go to the library
 where the path exists and are refused with `409` if it exists in both. Media is
 organized inside the root where it is found; ReelKeeper never moves files
 between the two roots.
+
+## DSM package
+
+The SPK (`pnpm spk`, built by `deploy/synology/build-spk.mjs`) bundles the
+compiled server, the web build and three small Node programs. Files placed under
+`ui/` are served by DSM itself at `/webman/3rdparty/ReelKeeper/`.
+
+```mermaid
+sequenceDiagram
+  participant U as Administrator (DSM)
+  participant W as ui/reelkeeper.js<br/>(ExtJS window)
+  participant C as reelkeeper.cgi<br/>dsm-bridge.mjs
+  participant L as launcher.mjs :3001
+  participant S as server (supervisor) :3000
+
+  U->>W: opens the ReelKeeper app
+  loop every 5 seconds
+    W->>C: GET ?action=status / log (SynoToken)
+    C->>C: authenticate.cgi, member of administrators?
+    C->>L: GET /package-admin/api (loopback, Basic auth if set)
+    L-->>C: status, versions, saved settings
+    C-->>W: JSON
+  end
+  U->>W: Apply / Restart (confirmation)
+  W->>C: POST ?action=save / restart
+  C->>L: POST /package-admin/api (Origin = loopback host)
+  L->>S: stop child, write package-settings.json, start again
+```
+
+- **`launcher.mjs`** owns the public port (3001). It serves the web build, proxies
+  `/api` to the loopback server, enforces the optional Basic-auth password and
+  serves `/package-admin`. It starts the supervisor with the saved settings
+  (`package-settings.json`, `autostart`) merged over `reelkeeper.env`, and promotes
+  the status to `running` as soon as `/api/health` answers, because a first start
+  can spend longer than the initial wait on database migrations.
+- **`package-admin.mjs`** implements the administration API: status and versions,
+  log tail with the token redacted, validated settings changes (canonical
+  existing directories, no symlinks, roots separated from the data directory,
+  library binding checked against the database) and restart. Mutations require a
+  same-origin `Origin` header and an explicit `approved: true`.
+- **`dsm-bridge.mjs`** is the only code reachable from DSM's web server. It
+  refuses any caller that is not an authenticated DSM administrator and only
+  forwards four fixed actions to the loopback API, so the native window cannot
+  reach the rest of the API.
+- **`ui/reelkeeper.js`** is the native window (status, settings, log, restart).
+  DSM refuses to frame other origins (`frame-src 'self'`), so the web UI itself
+  opens in a separate tab on port 3001.
+
+Packaging details: text files are normalized to LF (a Windows checkout would
+otherwise break `#!/bin/sh` scripts), `better-sqlite3` ships only Linux ARM64
+binaries, the archives are produced by `spk-tar.mjs` (no host `tar`), and the
+package icon is rendered by `spk-icons.mjs` to match `apps/web/public/reelkeeper.svg`.
 
 ## Library scan model
 

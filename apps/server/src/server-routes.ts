@@ -1,3 +1,8 @@
+/**
+ * Process-level HTTP routes: optional Basic-auth gate (health stays public),
+ * instance identity, approved graceful restart, health and settings.
+ * Settings responses are never cached and request bodies are never logged.
+ */
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import {
@@ -27,6 +32,7 @@ export function registerServerRoutes(
   server: FastifyInstance,
   options: ServerRouteOptions,
 ): void {
+  // Random per process: clients compare it to detect that a restart completed.
   const instanceId = randomUUID();
   const accessPassword = options.accessPassword;
   if (accessPassword) {
@@ -40,6 +46,7 @@ export function registerServerRoutes(
       }
     });
   }
+  // Guards against concurrent restart requests (409 once one is accepted).
   let restarting = false;
   const settingsResponse = () =>
     ApiSettingsResponseSchema.parse({
@@ -56,6 +63,7 @@ export function registerServerRoutes(
     '/api/server/restart',
     {
       onResponse: async (_request, reply) => {
+        // Restart only after the 202 response is sent, so the client gets its answer.
         if (reply.statusCode !== 202) return;
         setImmediate(() => {
           void options.restart?.().catch((error: unknown) => {

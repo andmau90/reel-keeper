@@ -1,3 +1,8 @@
+/**
+ * Filename recognition: routes a name to the episode or movie path, queries a
+ * metadata provider and ranks candidates. It never applies a match itself;
+ * acceptance and the >90% automatic policy are decided by the callers.
+ */
 import { parseMovieFilename } from '@reelkeeper/core';
 import { rankMovieCandidates } from '@reelkeeper/core';
 import { parseEpisodeFilename } from '@reelkeeper/core';
@@ -19,6 +24,7 @@ export interface MovieSearchProvider {
    * @returns Candidates returned by a metadata provider.
    */
   searchMovies(query: string, year?: number): Promise<MovieCandidate[]>;
+  /** Optional TV search; recognizing an episode without it throws. */
   searchTvShows?(query: string, year?: number): Promise<MovieCandidate[]>;
 }
 
@@ -57,6 +63,8 @@ export async function recognizeMovieFilename(
   filename: string,
   provider: MovieSearchProvider,
 ): Promise<MovieRecognitionResult> {
+  // Episodes are tried first. Only plain SxxEyy numbering is auto-recognized;
+  // date/absolute numbering, episode 0 and multi-episode files go to review.
   const episode = parseEpisodeFilename(filename);
   if (episode) {
     if (episode.numbering !== 'season_episode') {
@@ -94,11 +102,14 @@ export async function recognizeMovieFilename(
       episode,
       await provider.searchTvShows(episode.title, episode.year ?? undefined),
     )
+      // Without a year in the name, the year bonus/penalty is meaningless, so the
+      // title score alone is used.
       .map((candidate) => ({
         ...candidate,
         score: episode.year === null ? candidate.titleScore : candidate.score,
       }))
       .sort((left, right) => right.score - left.score);
+    // A tie for first place cannot be resolved automatically.
     const ambiguous =
       candidates.length > 1 && candidates[0]?.score === candidates[1]?.score;
     const reviewReason =
@@ -140,6 +151,7 @@ export async function recognizeMovieFilename(
     };
   }
 
+  // A tie at the top above the auto-accept threshold must not be auto-accepted.
   const topScore = candidates[0]?.score ?? 0;
   if (topScore > 90 && candidates[1]?.score === topScore) {
     return {

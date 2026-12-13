@@ -1,2 +1,3 @@
 #!/bin/sh
+# DSM pre-uninstall hook: intentionally empty; DSM stops the service via start-stop-status.
 exit 0

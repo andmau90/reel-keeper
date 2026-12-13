@@ -1,3 +1,9 @@
+/**
+ * Persisted, restart-only server settings. Saved values live in
+ * runtime-settings.json (mode 0600) in the data directory and override the
+ * environment at the next start; the running process keeps its active values.
+ * Also binds each SQLite database to one library root.
+ */
 import {
   lstatSync,
   readFileSync,
@@ -16,6 +22,7 @@ import {
 import { loadServerConfig } from './config.js';
 import type { SqliteDatabase } from './db/connection.js';
 
+/** Persisted overrides: the update request without the approval flag. */
 type SettingsOverrides = Omit<ApiSettingsUpdateRequest, 'approved'>;
 
 /** Identifies a settings failure safe to display without disclosing secrets. */
@@ -28,9 +35,15 @@ export class SettingsError extends Error {
   }
 }
 
+/** True for ENOENT errors. */
 const isMissing = (error: unknown): boolean =>
   error instanceof Error && 'code' in error && error.code === 'ENOENT';
 
+/**
+ * Reads runtime-settings.json. A missing file means no overrides; a symlink,
+ * non-file, oversized or schema-invalid file is rejected, never silently ignored.
+ * Error messages deliberately omit file contents (they may hold the TMDB token).
+ */
 const readOverrides = (
   dataDirectory: string,
 ): SettingsOverrides | undefined => {
@@ -76,7 +89,11 @@ const readOverrides = (
   }
 };
 
-/** Loads persisted overrides before constructing any filesystem dependencies. */
+/**
+ * Loads persisted overrides before constructing any filesystem dependencies.
+ * The environment is validated first (it locates the data directory), then
+ * again with overrides applied, so saved values go through the same checks.
+ */
 export const loadRuntimeSettings = (
   environment: NodeJS.ProcessEnv = process.env,
 ) => {
@@ -112,6 +129,7 @@ export const loadRuntimeSettings = (
 
 type RuntimeSettings = ReturnType<typeof loadRuntimeSettings>;
 
+/** Compares two directories by real path; a missing path is compared lexically. */
 const sameDirectory = (left: string, right: string): boolean => {
   const canonical = (path: string) => {
     try {
@@ -124,9 +142,11 @@ const sameDirectory = (left: string, right: string): boolean => {
   return relative(canonical(left), canonical(right)) === '';
 };
 
+/** Like sameDirectory, where an empty string means the TV root is unset. */
 const sameOptionalDirectory = (left: string, right: string): boolean =>
   left === '' || right === '' ? left === right : sameDirectory(left, right);
 
+/** True when child equals parent or lies below it. */
 const containsPath = (parent: string, child: string): boolean => {
   const path = relative(parent, child);
   return (
@@ -135,6 +155,7 @@ const containsPath = (parent: string, child: string): boolean => {
   );
 };
 
+/** Probe over every table that holds library-relative paths; any row means non-empty. */
 const LIBRARY_TABLES = `SELECT 1 FROM inbox_items
   UNION ALL SELECT 1 FROM operation_batches
   UNION ALL SELECT 1 FROM operations
@@ -142,10 +163,15 @@ const LIBRARY_TABLES = `SELECT 1 FROM inbox_items
   UNION ALL SELECT 1 FROM movies
   LIMIT 1`;
 
+/** An empty database holds no paths that a different library root could invalidate. */
 const isDatabaseEmpty = (database: SqliteDatabase): boolean =>
   !database.prepare(LIBRARY_TABLES).get();
 
-/** Verifies that a database belongs to the root and records the binding. */
+/**
+ * Verifies that a database belongs to the root and records the binding.
+ * Stored paths are library-relative, so pointing a non-empty database at a
+ * different root would corrupt history and undo: that is refused with 409.
+ */
 const bindLibraryRoot = (
   database: SqliteDatabase,
   root: string,
@@ -207,11 +233,13 @@ export class ServerSettings {
       );
     }
   }
+  // Changing a library root is only allowed while its database is still empty.
   private isLibraryEmpty = (): boolean => isDatabaseEmpty(this.database);
 
   private isTvLibraryEmpty = (): boolean =>
     !this.tvDatabase || isDatabaseEmpty(this.tvDatabase);
 
+  /** Returns active (running) versus saved values; the token is reduced to a boolean. */
   get = (): ApiSettingsResponse => {
     const { config, accessToken, stabilitySeconds } = this.runtime;
     const active = {
@@ -259,6 +287,12 @@ export class ServerSettings {
     };
   };
 
+  /**
+   * Validates and saves new settings; they apply after a restart. Roots must be
+   * absolute, existing, non-symlink directories, separate from each other and from
+   * the data directory (movie and TV roots may be identical). The file is written
+   * to a temp name then renamed, so a failure never leaves a half-written file.
+   */
   update = (request: ApiSettingsUpdateRequest): ApiSettingsResponse => {
     const { config } = this.runtime;
     let libraryRoot: string;

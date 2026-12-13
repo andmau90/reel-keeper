@@ -1,3 +1,12 @@
+/**
+ * Builds the DSM package (.spk). Steps: run the workspace build (unless
+ * --skip-build), stage the compiled server, web app and launcher files, install
+ * production dependencies with the frozen lockfile, keep only the ARM64
+ * better-sqlite3 binaries (and verify the ELF header), render icons, then pack
+ * package.tgz inside the outer spk archive. Text files are normalized to LF and
+ * timestamps honor SOURCE_DATE_EPOCH, so the build is reproducible.
+ * Usage: node deploy/synology/build-spk.mjs [--out file.spk] [--skip-build] [--force]
+ */
 import { Buffer } from 'node:buffer';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -24,11 +33,13 @@ for (let index = 0; index < args.length; index++) {
   else fail(usage);
 }
 
+/** Prints an error and exits non-zero. */
 function fail(message) {
   console.error(message);
   process.exit(1);
 }
 
+/** Runs a command through the shell (needed for pnpm on Windows) and aborts on failure. */
 function run(command, commandArgs, cwd) {
   const result = spawnSync([command, ...commandArgs].join(' '), {
     cwd,
@@ -154,6 +165,7 @@ try {
     app,
   );
 
+  // Only ARM64 Synology targets are supported, so other prebuilt binaries are dropped.
   const keptPrebuilds = new Set(['linux-arm64.node', 'linuxmusl-arm64.node']);
   const include = (rel) => {
     const parts = rel.split('/');
@@ -172,6 +184,7 @@ try {
   const native = appEntries.find((entry) =>
     /\/better-sqlite3\/prebuilds\/linux-arm64\.node$/.test(entry.name),
   );
+  // ELF magic and machine type 0xB7 (AArch64) guard against shipping the wrong binary.
   const elf = native?.data;
   if (
     !elf ||

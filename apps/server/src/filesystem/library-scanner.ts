@@ -1,5 +1,11 @@
+/**
+ * Read-only library scanner. Lists loose videos and video folders (up to 8
+ * levels deep) plus every occupied path for collision checks. It never
+ * follows symlinks and skips system, trash and sample directories.
+ */
 import { lstat, readdir, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
+/** Extensions treated as library videos (sample/trailer clips are filtered separately). */
 const VIDEO_EXTENSIONS = new Set([
   '.mkv',
   '.mp4',
@@ -17,6 +23,7 @@ const VIDEO_EXTENSIONS = new Set([
   '.3gp',
 ]);
 
+/** Synology metadata and recycle folders; overridable via REELKEEPER_SYSTEM_DIRECTORIES. */
 const DEFAULT_SYSTEM_DIRECTORIES = ['@eaDir', '#recycle'];
 
 /** Returns directory basenames excluded from all library scans. */
@@ -38,6 +45,7 @@ export function systemDirectoryNames(
     );
   }
   return new Set(
+    // The app's own trash is always excluded, whatever the configuration says.
     ['.reelkeeper-trash', ...names].map((name) =>
       name.toLocaleLowerCase('en-US'),
     ),
@@ -106,6 +114,9 @@ export async function scanLibrary(
   const entries: Array<ScannedLooseFile | ScannedMovieFolder> = [];
   const existingPaths: string[] = [];
 
+  // Dirent type checks come from readdir without following links, so symlinks
+  // match neither isFile() nor isDirectory(): they are recorded as occupied
+  // paths but never scanned.
   for (const rootEntry of rootEntries) {
     existingPaths.push(rootEntry.name);
 
@@ -140,6 +151,7 @@ export async function scanLibrary(
     await scanFolder(rootEntry.name, 1);
   }
 
+  // Depth is capped at 8 as a guard against pathological trees.
   async function scanFolder(folderPath: string, depth: number): Promise<void> {
     const folderEntries = await readdir(join(root, folderPath), {
       withFileTypes: true,
@@ -192,6 +204,7 @@ export async function scanLibrary(
   };
 }
 
+/** True for known video extensions, excluding sample/trailer clips. */
 function isVideoFile(filename: string): boolean {
   const extension = filename.slice(filename.lastIndexOf('.')).toLowerCase();
   return VIDEO_EXTENSIONS.has(extension) && !isExtraVideo(filename);
@@ -202,10 +215,12 @@ function isExtraVideo(filename: string): boolean {
   return /(?:^|[\s._-])(?:sample|trailer)(?:[\s._-]|\.[^.]+$)/i.test(filename);
 }
 
+/** Sample folders are skipped entirely. */
 function isExtrasDirectory(name: string): boolean {
   return /^samples?$/i.test(name);
 }
 
+/** Finds sibling files that belong to one video by filename. */
 function findLinkedCompanions(
   filenames: string[],
   videoFilename: string,
@@ -229,6 +244,10 @@ export function linkedCompanionsForVideo(
   );
 }
 
+/**
+ * A companion shares the video stem followed by a dot or a known artwork
+ * suffix (-thumb, -poster, -fanart, -clearlogo); other videos never qualify.
+ */
 function isLinkedCompanion(filename: string, videoFilename: string): boolean {
   if (isVideoFile(filename)) return false;
   const videoStem = removeExtension(videoFilename).toLocaleLowerCase('en-US');
@@ -245,6 +264,7 @@ function isLinkedCompanion(filename: string, videoFilename: string): boolean {
   );
 }
 
+/** Folder-level artwork (poster/fanart) belongs to the folder, not to one video. */
 function isFolderArtwork(filename: string): boolean {
   return /^(?:poster|fanart)\.(?:jpe?g|png|webp)$/i.test(filename);
 }

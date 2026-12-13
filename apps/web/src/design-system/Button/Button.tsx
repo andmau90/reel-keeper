@@ -5,9 +5,11 @@ import './Button.css';
 interface ButtonProps extends ComponentPropsWithRef<'button'> {
   variant?: 'primary' | 'secondary' | 'ghost' | 'danger' | 'link';
   size?: 'sm' | 'md' | 'icon';
+  /** Shows a spinner and disables the button while an action is pending. */
   isLoading?: boolean;
 }
 
+/** Button primitive; defaults to `type="button"` so it never submits forms by accident. */
 export const Button = ({
   variant = 'secondary',
   size = 'md',

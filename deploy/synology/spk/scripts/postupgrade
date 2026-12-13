@@ -1,2 +1,3 @@
 #!/bin/sh
+# DSM post-upgrade hook: nothing to do.
 exit 0

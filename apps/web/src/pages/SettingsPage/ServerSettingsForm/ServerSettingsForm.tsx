@@ -19,11 +19,21 @@ import { errorMessage, requestJson } from '../../../utils/api';
 import './ServerSettingsForm.css';
 
 interface ServerSettingsFormProps {
+  /** Receives the settings after each successful load or save. */
   onSettingsChange: (settings: ApiSettingsResponse) => void;
+  /** Reports whether the external submit button may be enabled. */
   onSaveAvailabilityChange: (canSave: boolean) => void;
+  /** Reports true after a successful save, false once the user edits again. */
   onSaveStatusChange: (saved: boolean) => void;
 }
 
+/**
+ * Server settings form. It has the fixed ID `server-settings-form` so a submit
+ * button outside it (in the page heading) can target it. Saved values apply
+ * only after a restart, alongside read-only active values. Saving validates
+ * with the shared schema, asks for confirmation and sends `approved: true`;
+ * the TMDB token is write-only and never returned by the server.
+ */
 export const ServerSettingsForm = ({
   onSettingsChange,
   onSaveAvailabilityChange,

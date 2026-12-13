@@ -1,3 +1,7 @@
+/**
+ * Dry-run CLI: validates a placement request JSON file and prints the planned
+ * operations. It only plans (via the core package); nothing is moved.
+ */
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { MoviePlacementRequestSchema } from '@reelkeeper/shared';

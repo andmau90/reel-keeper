@@ -1,3 +1,15 @@
+/**
+ * Package administration API served by the launcher under /package-admin:
+ * status, saving settings (library roots, TMDB token, autostart), backend
+ * restart and a redacted log tail. Settings live in the private
+ * package-settings.json (mode 0600) in the package var directory.
+ *
+ * Security model: the launcher has already applied Basic auth. State-changing
+ * POSTs also need a same-host Origin (CSRF defense), a JSON content type, a
+ * body of at most 16 KiB and an explicit approved flag, and run one at a time.
+ * Library roots must be real, symlink-free directories separate from the data
+ * directory; the TMDB token is never returned and is scrubbed from log output.
+ */
 import { randomUUID } from 'node:crypto';
 import {
   lstat,
@@ -15,6 +27,7 @@ import console from 'node:console';
 import { Buffer } from 'node:buffer';
 import { URL } from 'node:url';
 
+// Private package var directory provided by start-stop-status; admin is disabled (503) without it.
 const variableDirectory = process.env.REELKEEPER_SPK_VAR;
 const configPath =
   variableDirectory && resolve(variableDirectory, 'package-settings.json');
@@ -23,6 +36,7 @@ const autostartPath =
 const logPath =
   variableDirectory && resolve(variableDirectory, 'logs', 'reelkeeper.log');
 
+/** Reads version.json written at build time; null when absent (e.g. development). */
 async function loadVersions() {
   try {
     return JSON.parse(
@@ -34,6 +48,7 @@ async function loadVersions() {
   }
 }
 
+/** lstat-based existence check that does not follow symlinks. */
 async function exists(path) {
   try {
     await lstat(path);
@@ -44,6 +59,10 @@ async function exists(path) {
   }
 }
 
+/**
+ * Loads the private settings file. Used by the launcher at start and by the admin API.
+ * Returns {} when missing; a symlink, oversized or malformed file throws.
+ */
 export async function loadPackageSettings() {
   if (!configPath || !(await exists(configPath))) return {};
   const info = await lstat(configPath);
@@ -64,6 +83,7 @@ export async function loadPackageSettings() {
   return settings;
 }
 
+/** Sends a JSON response that must never be cached. */
 function respond(res, status, value) {
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
@@ -73,6 +93,7 @@ function respond(res, status, value) {
   res.end(JSON.stringify(value));
 }
 
+/** Reads a JSON body, aborting beyond 16 KiB. */
 async function requestJson(req) {
   const chunks = [];
   let length = 0;
@@ -84,6 +105,12 @@ async function requestJson(req) {
   return JSON.parse(Buffer.concat(chunks).toString('utf8'));
 }
 
+/**
+ * Validates and persists settings. The library must be an absolute real directory,
+ * separate from the data directory (and the TV root); changing a root once a database
+ * exists is refused, because stored paths are library-relative. An empty token keeps
+ * the previous one. The file is written atomically via a temp file.
+ */
 async function saveSettings(body) {
   if (
     !body ||
@@ -194,6 +221,13 @@ async function saveSettings(body) {
   });
 }
 
+/**
+ * Builds the /package-admin request handler.
+ * Routes: GET /package-admin (page), GET /package-admin/api (status), POST
+ * /package-admin/api (save and restart), POST /package-admin/api/restart,
+ * GET /package-admin/api/log. Failures are logged in detail but answered with a
+ * generic message.
+ */
 export function createAdminHandler({ getStatus, restartBackend }) {
   let updating = false;
   return async (req, res) => {
@@ -220,6 +254,7 @@ export function createAdminHandler({ getStatus, restartBackend }) {
         });
       }
       if (req.url === '/package-admin/api/restart' && req.method === 'POST') {
+        // CSRF guard: browsers always send Origin on cross-site POSTs.
         const origin = req.headers.origin;
         if (
           !origin ||
@@ -247,6 +282,7 @@ export function createAdminHandler({ getStatus, restartBackend }) {
         }
       }
       if (req.url === '/package-admin/api/log' && req.method === 'GET') {
+        // Only the last 64 KiB of a regular (non-symlink) log file is read.
         let text = '';
         if (await exists(logPath)) {
           const logInfo = await lstat(logPath);
@@ -271,6 +307,7 @@ export function createAdminHandler({ getStatus, restartBackend }) {
           }
         }
         const settings = await loadPackageSettings();
+        // Never leak the TMDB token through the log view.
         for (const token of [settings.token, process.env.TMDB_ACCESS_TOKEN]) {
           if (token) text = text.replaceAll(token, '[redacted]');
         }

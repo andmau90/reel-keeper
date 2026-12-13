@@ -9,12 +9,15 @@ import { ServerSettingsForm } from './ServerSettingsForm/ServerSettingsForm';
 import './SettingsPage.css';
 
 interface SettingsPageProps {
+  /** Latest settings reported by the form; drives the restart notices. */
   settings: ApiSettingsResponse | null;
   isRestarting: boolean;
   onSettingsChange: (settings: ApiSettingsResponse) => void;
+  /** Restarts the server; the Riavvia button appears only when a restart is required and available. */
   onRestart: () => void;
 }
 
+/** Route page for theme and server settings, with save and restart controls in the heading. */
 export const SettingsPage = ({
   settings,
   isRestarting,

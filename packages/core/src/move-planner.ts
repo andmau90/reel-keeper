@@ -1,3 +1,8 @@
+/**
+ * Pure dry-run planner for the flat movie layout Title (Year)/Title (Year).ext.
+ * Returns ordered operations or a review reason and never touches the
+ * filesystem; all paths are relative to the library root.
+ */
 import type { MoviePlacementInput } from '@reelkeeper/shared';
 
 /**
@@ -149,6 +154,7 @@ export function formatMovieVideoName(
   return `${folderName}${labels.length ? ` ${labels.join(' ')}` : ''}${getExtension(sourceName)}`;
 }
 
+/** Moves a root-level video and its companions into a new folder named after the match. */
 function planLooseFile(
   sourcePath: string,
   companions: string[],
@@ -193,6 +199,10 @@ function planLooseFile(
   return readyPlan(operations);
 }
 
+/**
+ * Renames an existing single-video folder, its video and linked companions.
+ * Folder artwork (poster/fanart) keeps its name. Companion renames use post-folder-rename paths.
+ */
 function planExistingFolder(
   folderPath: string,
   videoPath: string,
@@ -283,6 +293,10 @@ function isFolderArtwork(filename: string): boolean {
   return /^(?:poster|fanart)\.(?:jpe?g|png|webp)$/i.test(filename);
 }
 
+/**
+ * Maps each companion to the new video base name. Returns null when a companion
+ * is in another directory or does not share the video stem with a known suffix.
+ */
 function planCompanionTargets(
   companions: string[],
   videoPath: string,
@@ -319,6 +333,7 @@ function planCompanionTargets(
   return result;
 }
 
+/** Case-insensitive check against existing paths (except the plan's own sources) and duplicate targets. */
 function hasDestinationCollision(
   operations: PlannedFileOperation[],
   existingPaths: string[],
@@ -355,6 +370,7 @@ function normalizePathList(paths: string[]): string[] | null {
   return result;
 }
 
+/** Rejects absolute, drive-lettered and empty/./.. segments so plans cannot escape the root. */
 function normalizeRelativePath(path: string): string | null {
   const normalized = path.replaceAll('\\', '/');
   if (
@@ -397,6 +413,7 @@ function normalizeCase(path: string): string {
   return path.toLocaleLowerCase('en-US');
 }
 
+/** Case-only renames need an intermediate name on case-insensitive filesystems. */
 function isCaseOnlyRename(from: string, to: string): boolean {
   return from !== to && normalizeCase(from) === normalizeCase(to);
 }

@@ -14,6 +14,7 @@ interface ReplaceSideCardProps {
   labels?: { heading: string; badge: string; accessibleName: string };
 }
 
+/** Rows compared between the two sides; `key` identifies the row across sides. */
 const sideRows = (side: ApiReplacementSide): VideoFileRow[] => [
   { key: 'fileName', label: 'Nome file', value: side.file.fileName },
   { key: 'path', label: 'Percorso', value: side.videoPath },
@@ -25,6 +26,10 @@ const sideRows = (side: ApiReplacementSide): VideoFileRow[] => [
   },
 ];
 
+/**
+ * One column of a video comparison: poster, title and file details.
+ * Rows whose value differs from `other` are marked visually and for screen readers.
+ */
 export const ReplaceSideCard = ({
   variant,
   side,

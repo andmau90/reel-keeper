@@ -9,6 +9,7 @@ interface SeriesCardProps {
   onOpen: (id: string) => void;
 }
 
+/** Library card for a TV series with its seasons; the poster loads lazily near the viewport. */
 export const SeriesCard = ({ show, onOpen }: SeriesCardProps) => {
   const [headingRef, isNearViewport] = useNearViewport<HTMLDivElement>();
   return (

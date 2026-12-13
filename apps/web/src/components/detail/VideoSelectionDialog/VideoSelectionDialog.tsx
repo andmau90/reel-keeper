@@ -15,6 +15,10 @@ interface VideoSelectionDialogProps {
   onSplit: () => void;
 }
 
+/**
+ * Dialog shown when a folder holds two videos. Each choice moves a video (and
+ * its linked files) to the recoverable trash, or splits them into two folders.
+ */
 export const VideoSelectionDialog = ({
   preview,
   onCancel,

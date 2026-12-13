@@ -14,18 +14,24 @@ import { TextInput } from '../../design-system/TextInput/TextInput';
 import './LibraryPage.css';
 
 interface LibraryPageProps {
+  /** Movie folders. */
   folders: ApiLibraryFolder[];
+  /** Movie videos placed directly in the library root. */
   looseFiles: ApiLibraryLooseFile[];
   series: ApiLibrarySeries[];
+  /** Selects the movies or TV view. */
   category: 'movies' | 'tv';
   isLoading: boolean;
+  /** Receives the inbox item ID of the opened entry. */
   onOpen: (id: string) => void;
   onRefresh: () => void;
 }
 
+/** Pluralizes a count in Italian, e.g. `1 serie`. */
 const count = (total: number, one: string, many: string): string =>
   `${total} ${total === 1 ? one : many}`;
 
+/** Route page showing either the movie or TV library, filtered client-side by a search term. */
 export const LibraryPage = ({
   folders,
   looseFiles,

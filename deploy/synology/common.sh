@@ -1,4 +1,8 @@
 #!/bin/sh
+# Sourced by the other scripts, not run directly. Loads the environment file
+# (REELKEEPER_ENV_FILE, default /volume1/appdata/reelkeeper/reelkeeper.env),
+# requires the data directory and library root, and sets install, Node, PID
+# and log locations.
 set -eu
 
 SCRIPT_DIR=$(CDPATH= cd "$(dirname "$0")" && pwd)

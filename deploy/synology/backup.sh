@@ -1,4 +1,8 @@
 #!/bin/sh
+# Offline backup of the ReelKeeper data directory (database, file backups,
+# runtime settings, TV database) into a timestamped tar.gz under
+# deployment-backups/, pruning archives older than 14 days. The service is
+# stopped for a consistent copy and restarted on exit, even on failure.
 set -eu
 
 SCRIPT_DIR=$(CDPATH= cd "$(dirname "$0")" && pwd)

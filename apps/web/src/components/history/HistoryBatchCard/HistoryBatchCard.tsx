@@ -7,10 +7,12 @@ import './HistoryBatchCard.css';
 
 interface HistoryBatchCardProps {
   batch: ApiHistoryBatch;
+  /** This batch has an undo in flight. */
   isUndoing: boolean;
   onUndo: (batch: ApiHistoryBatch) => void;
 }
 
+/** Italian label for a batch status. */
 const historyStatus = (status: ApiHistoryBatch['status']): string => {
   const labels: Record<ApiHistoryBatch['status'], string> = {
     pending: 'In attesa',
@@ -24,6 +26,7 @@ const historyStatus = (status: ApiHistoryBatch['status']): string => {
   return labels[status];
 };
 
+/** Italian label for a file operation type. */
 const operationLabel = (
   type: ApiHistoryBatch['operations'][number]['type'],
 ): string => {
@@ -37,6 +40,7 @@ const operationLabel = (
   return labels[type];
 };
 
+/** A batch of recorded file operations. Undo is offered only for completed or partially undone batches. */
 export const HistoryBatchCard = ({
   batch,
   isUndoing,

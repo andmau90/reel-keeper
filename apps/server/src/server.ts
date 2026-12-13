@@ -1,3 +1,9 @@
+/**
+ * Process entry point. Opens the SQLite database(s), reconciles interrupted
+ * operation batches, then wires the TMDB client, watcher, metadata writer and
+ * HTTP server (one library, or two when a separate TV root is configured).
+ * Exits with code 75 to ask the supervisor for a restart.
+ */
 import { join } from 'node:path';
 import { acceptInboxCandidate, createServer } from './index.js';
 import { createMultiLibraryServer } from './multi-library.js';
@@ -37,6 +43,7 @@ async function runServer(): Promise<void> {
     | ReturnType<typeof createMultiLibraryServer>
     | undefined;
   let shutdownPromise: Promise<void> | undefined;
+  // Idempotent: concurrent callers share one shutdown; exit code 75 means restart.
   const shutdown = (restart = false): Promise<void> => {
     if (!shutdownPromise) {
       shutdownPromise = (async () => {

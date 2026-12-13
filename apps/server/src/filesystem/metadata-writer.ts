@@ -1,3 +1,9 @@
+/**
+ * Writes Kodi NFO and artwork for movies and TV episodes from TMDB data. All
+ * file changes go through OperationExecutor (approval-gated, backed up,
+ * undoable); the accepted TMDB id and field locks are persisted in SQLite and
+ * rolled back together with the files if saving that state fails.
+ */
 import { lstat, readFile, readdir, realpath } from 'node:fs/promises';
 import { extname, resolve } from 'node:path';
 import {
@@ -31,6 +37,7 @@ import type {
 } from './operation-executor.js';
 import { OperationExecutor } from './operation-executor.js';
 
+/** Raised when an episode cannot be written or placed without manual review (e.g. destination_exists). */
 export class EpisodeReviewError extends Error {
   override name = 'EpisodeReviewError';
 
@@ -152,6 +159,7 @@ export class MovieMetadataWriter {
     const nfoAbsolutePath = resolve(folderPath, `${videoStem(videoName)}.nfo`);
     const existingNfo = await readOptionalTextFile(nfoAbsolutePath, nfoPath);
     const storedState = this.getStoredState(request.videoPath);
+    // Locks saved earlier and locks in this request both protect fields from TMDB.
     const nfo = mergeKodiNfo(existingNfo, toKodiMetadata(details), [
       ...new Set([
         ...(storedState?.lockedFields ?? []),
@@ -165,6 +173,8 @@ export class MovieMetadataWriter {
       content: string | Uint8Array;
     }> = [{ type: 'write_nfo', path: nfoPath, content: nfo }];
 
+    // Existing artwork is kept unless replacement was requested; replacing is
+    // limited to JPEG files because TMDB images are JPEG.
     const replaceArtwork = request.replaceArtwork ?? false;
     const filenames = await readdir(folderPath);
     if (details.posterPath) {
@@ -253,6 +263,15 @@ export class MovieMetadataWriter {
     return batch;
   }
 
+  /**
+   * Accepts a TMDB series for one episode: writes the episode NFO and artwork, creates
+   * the series/season NFO and artwork when missing and, if organize is true, moves
+   * the files to Series/Season NN in the same batch.
+   * Safety: refuses multi-episode files, a destination folder owned by another series
+   * or holding non-episode videos, and a file that changed while metadata was being
+   * fetched. With 
+eplaceDestination, an occupying copy is trashed before re-planning.
+   */
   async refreshEpisode(
     request: RefreshMovieMetadataRequest,
     approved: boolean,
@@ -290,6 +309,7 @@ export class MovieMetadataWriter {
       0,
       -extname(request.videoPath).length,
     );
+    // Re-scanned on demand because trashing a replaced copy changes the library.
     const planPlacement = async () => {
       const scan = await scanLibrary(this.libraryRoot);
       const companions = [
@@ -457,6 +477,7 @@ export class MovieMetadataWriter {
         season.posterPath,
       );
     }
+    // Optimistic concurrency check: size and mtime must match the pre-fetch snapshot.
     const after = await lstat(videoAbsolute);
     if (
       after.isSymbolicLink() ||
@@ -605,6 +626,7 @@ export class MovieMetadataWriter {
     return { batch, current: await this.read(request.videoPath) };
   }
 
+  /** Resolves and validates the NFO path next to a video: root, every folder and the video itself must be real (non-symlink) entries. */
   private async movieNfoPaths(videoPath: string): Promise<{
     nfoPath: string;
     nfoAbsolutePath: string;
@@ -640,6 +662,7 @@ export class MovieMetadataWriter {
     };
   }
 
+  /** Reads the accepted TMDB id and field locks saved for a video, if any. */
   private getStoredState(
     videoPath: string,
   ): { tmdbId: number; lockedFields: KodiNfoField[] } | undefined {
@@ -656,6 +679,11 @@ export class MovieMetadataWriter {
     return { tmdbId: state.tmdb_id, lockedFields: parsedFields };
   }
 
+  /**
+   * Saves the accepted match and locks, recording the previous values in
+   * metadata_state_history under the batch id so undo can restore them. When an
+   * episode was moved, the state row follows the file to its new path.
+   */
   private persistState(
     batchId: string,
     videoPath: string,
@@ -722,6 +750,7 @@ export class MovieMetadataWriter {
   }
 }
 
+/** Picks the artwork file name to use: an existing one (stem-kind first, then folder-level kind), else the default stem-kind.jpg. */
 async function selectMovieArtwork(
   folderPath: string,
   folder: string,
@@ -749,6 +778,7 @@ async function selectMovieArtwork(
   return `${stem}-${kind}.jpg`;
 }
 
+/** Splits a library path into folder and file name, rejecting traversal segments. */
 function parseVideoPath(videoPath: string): {
   folder: string;
   videoName: string;
@@ -782,6 +812,7 @@ function videoStem(videoName: string): string {
   return videoName.slice(0, -extension.length);
 }
 
+/** Reads a text file, or null when it does not exist. */
 async function readOptionalTextFile(
   absolutePath: string,
   relativePath: string,
@@ -792,6 +823,7 @@ async function readOptionalTextFile(
   return readFile(absolutePath, 'utf8');
 }
 
+/** Existence check that refuses symlinks and non-files by throwing, so writes never target them. */
 async function fileExists(
   absolutePath: string,
   relativePath: string,
@@ -810,6 +842,7 @@ async function fileExists(
   }
 }
 
+/** Maps TMDB details (overview becomes plot) onto the NFO metadata shape. */
 function toKodiMetadata(details: {
   id: number;
   title: string;

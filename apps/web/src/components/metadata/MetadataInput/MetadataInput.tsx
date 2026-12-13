@@ -6,12 +6,15 @@ import { TextArea } from '../../../design-system/TextArea/TextArea';
 
 interface MetadataInputProps {
   label: string;
+  /** Form key this input edits; reported back through `onChange`. */
   field: keyof MetadataFormState;
   value: string;
   onChange: (field: keyof MetadataFormState, value: string) => void;
+  /** Renders a textarea (full width) instead of a single-line input. */
   multiline?: boolean;
 }
 
+/** Labelled text input or textarea bound to one metadata form field. */
 export const MetadataInput = ({
   label,
   field,

@@ -2,10 +2,13 @@ import type { ApiActivity } from '@reelkeeper/shared';
 import './ActivityHeader.css';
 
 interface ActivityHeaderProps {
+  /** Live watcher operations; only the first is named, the rest are counted. */
   activity: ApiActivity;
+  /** When false the stream is down and activity is not shown. */
   isConnected: boolean;
 }
 
+/** Italian label for a watcher phase. */
 const activityLabel = (
   phase: ApiActivity['operations'][number]['phase'],
 ): string => {
@@ -17,6 +20,7 @@ const activityLabel = (
   return labels[phase];
 };
 
+/** Top bar showing connection state and the file currently being processed. */
 export const ActivityHeader = ({
   activity,
   isConnected,

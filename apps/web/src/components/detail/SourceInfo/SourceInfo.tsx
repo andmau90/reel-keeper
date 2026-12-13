@@ -8,6 +8,7 @@ interface SourceInfoProps {
   item: ApiInboxItem;
 }
 
+/** Sidebar summarising the detected source file and the 90% auto-organize rule. */
 export const SourceInfo = ({ item }: SourceInfoProps) => (
   <Surface as="aside" className="file-info">
     <span className="page-eyebrow">SORGENTE</span>

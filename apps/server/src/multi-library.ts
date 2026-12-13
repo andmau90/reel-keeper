@@ -1,3 +1,9 @@
+/**
+ * Front server for separate movie and TV libraries. Each library keeps its own
+ * Fastify app, database and executor; this server authenticates, then merges
+ * list endpoints or routes each request to the owning library using
+ * Fastify's in-process inject (no extra network hop).
+ */
 import { lstat } from 'node:fs/promises';
 import Fastify, {
   type FastifyInstance,
@@ -41,9 +47,13 @@ export interface MultiLibraryOptions {
   secondary: LibraryTarget;
 }
 
+/** Response type of an in-process inject call. */
 type Injected = Awaited<ReturnType<FastifyInstance['inject']>>;
 
+// Marker appended to artwork URLs so the web app's follow-up request is routed
+// to the TV library without ambiguity.
 const SECONDARY_LIBRARY = 'tv';
+// Hop-by-hop or length headers that must be recomputed when relaying a response.
 const SKIPPED_HEADERS = new Set([
   'connection',
   'content-length',
@@ -66,6 +76,8 @@ export function createMultiLibraryServer(options: MultiLibraryOptions) {
   const server = Fastify({ logger: options.logger ?? false });
   const eventStreams = new Set<import('node:http').ServerResponse>();
 
+  // Authentication happens once here; the inner library apps are only reachable
+  // through inject and never listen on a port.
   if (accessPassword) {
     server.addHook('onRequest', async (request, reply) => {
       if (request.url.split('?')[0] === '/api/health') return;
@@ -78,6 +90,7 @@ export function createMultiLibraryServer(options: MultiLibraryOptions) {
     });
   }
 
+  /** Replays a request on a library app, forwarding only content-type/accept and the JSON body. */
   const inject = (
     target: LibraryTarget,
     request: FastifyRequest,
@@ -96,6 +109,7 @@ export function createMultiLibraryServer(options: MultiLibraryOptions) {
         request.body === undefined ? undefined : JSON.stringify(request.body),
     });
   };
+  /** Sends an injected response back to the client unchanged. */
   const relay = (reply: FastifyReply, response: Injected): FastifyReply => {
     for (const [name, value] of Object.entries(response.headers)) {
       if (!SKIPPED_HEADERS.has(name) && value !== undefined) {
@@ -112,9 +126,11 @@ export function createMultiLibraryServer(options: MultiLibraryOptions) {
   const fail = (reply: FastifyReply, status: number, error: string) =>
     reply.code(status).send(ApiErrorResponseSchema.parse({ error }));
 
+  /** Routes by inbox id; an unknown id falls back to the primary library, which answers 404. */
   const ownerOfItem = (id: string): LibraryTarget =>
     targets.find((target) => getInboxItem(target.database, id)) ?? primary;
 
+  /** Checks existence through the symlink-safe resolver; any failure counts as absent. */
   const hasPath = async (
     target: LibraryTarget,
     path: string,
@@ -126,6 +142,10 @@ export function createMultiLibraryServer(options: MultiLibraryOptions) {
       return false;
     }
   };
+  /**
+   * Routes a destructive request by library path. If the path exists in both
+   * libraries it is ambiguous, so the request is refused (409) rather than guessed.
+   */
   const ownerOfPath = async (
     path: unknown,
     reply: FastifyReply,
@@ -156,6 +176,7 @@ export function createMultiLibraryServer(options: MultiLibraryOptions) {
         0,
         Number.parseInt(request.query.offset ?? '0', 10) || 0,
       );
+      // Merged view: stable order by creation time, then id, so pagination is consistent.
       const items = targets
         .flatMap((target) => listInboxItems(target.database))
         .sort(
@@ -205,6 +226,7 @@ export function createMultiLibraryServer(options: MultiLibraryOptions) {
     return ApiLibraryResponseSchema.parse(mergeLibraries(movies, series));
   });
 
+  /** Read-only lookups: try the requested/primary library, falling back to TV on 404. */
   const findFirst = async (request: FastifyRequest, reply: FastifyReply) => {
     const explicit =
       (request.query as { library?: string }).library === SECONDARY_LIBRARY;
@@ -268,6 +290,7 @@ export function createMultiLibraryServer(options: MultiLibraryOptions) {
     ),
   );
 
+  // Everything else (settings, health, restart, accept, ...) belongs to the primary library.
   server.all('/api/*', (request, reply) => forward(primary, request, reply));
 
   server.addHook('preClose', async () => {
@@ -284,7 +307,10 @@ export function createMultiLibraryServer(options: MultiLibraryOptions) {
   return server;
 }
 
-/** Merges the TV library into the movie library response. */
+/**
+ * Merges the TV library into the movie library response. Series with the same
+ * key are combined season by season; TV artwork URLs are tagged for routing.
+ */
 export function mergeLibraries(
   movies: ApiLibraryResponse,
   tv: ApiLibraryResponse,

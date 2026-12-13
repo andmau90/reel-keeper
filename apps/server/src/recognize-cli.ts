@@ -1,3 +1,7 @@
+/**
+ * Recognition CLI: parses one movie filename and prints the ranked TMDB
+ * candidates. Needs TMDB_ACCESS_TOKEN; it performs lookups only and writes nothing.
+ */
 import { TmdbClient } from './tmdb-client.js';
 import { recognizeMovieFilename } from './recognizer.js';
 

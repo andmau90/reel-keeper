@@ -5,6 +5,7 @@ interface EmptyStateProps {
   description: string;
 }
 
+/** Placeholder block for pages or lists with nothing to show. */
 export const EmptyState = ({ title, description }: EmptyStateProps) => (
   <div className="empty-state">
     <div className="empty-mark" aria-hidden="true">

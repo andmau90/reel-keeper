@@ -12,6 +12,7 @@ interface ThemeProviderProps {
   children: ReactNode;
 }
 
+/** localStorage key holding the saved theme preference. */
 const storageKey = 'reelkeeper.theme';
 
 const parsePreference = (value: string | null): ThemePreference =>
@@ -30,6 +31,12 @@ const systemIsDark = () =>
   typeof window.matchMedia === 'function' &&
   window.matchMedia('(prefers-color-scheme: dark)').matches;
 
+/**
+ * Provides the theme preference and applies the resolved theme as
+ * `data-theme` on `<html>`. `system` follows the OS setting live. The
+ * preference is persisted in localStorage and synced across tabs; storage
+ * failures are logged and the in-memory preference still applies.
+ */
 export const ThemeProvider = ({ children }: ThemeProviderProps) => {
   const [preference, setCurrentPreference] = useState(readPreference);
   const [isSystemDark, setIsSystemDark] = useState(systemIsDark);

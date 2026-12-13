@@ -40,6 +40,7 @@ import { useReplacementChoice } from './useReplacementChoice';
 import { useVideoSelectionChoice } from './useVideoSelectionChoice';
 import { VideoSelectionDialog } from '../components/detail/VideoSelectionDialog/VideoSelectionDialog';
 
+/** Replaces the item with the same ID, or prepends it when it is new. */
 const upsertItem = (
   items: ApiInboxItem[],
   item: ApiInboxItem,
@@ -49,6 +50,18 @@ const upsertItem = (
   return items.map((current) => (current.id === item.id ? item : current));
 };
 
+/**
+ * Application shell: owns routing, workspace data and every user-approved action.
+ *
+ * - Routing is History API based (`readRoute`/`navigate`); no router library.
+ * - Inbox items are loaded over REST (paged by `requestInboxItems`), then kept
+ *   live by SSE: `inbox.snapshot` replaces the list, `inbox.updated` upserts one item.
+ * - The library is REST-only and is refetched after mutations. While the library
+ *   page is open it is also refetched (debounced) whenever inbox items change.
+ * - History data is not held here; `HistoryPage` fetches it itself on mount.
+ * - Writes (accept, replace, delete, restart) go through confirmation or
+ *   comparison dialogs and are sent with `approved: true`.
+ */
 export const App = () => {
   const confirmation = useConfirm();
   const replacement = useReplacementChoice();
@@ -87,6 +100,7 @@ export const App = () => {
         : undefined,
     [items, route],
   );
+  // Video plus companion files of the selected item, looked up in the library.
   const associatedFiles = useMemo(() => {
     const videoPath = selectedItem?.videoPath;
     if (!videoPath) return [];
@@ -107,6 +121,7 @@ export const App = () => {
     return [];
   }, [folders, looseFiles, selectedItem, series]);
 
+  // Series poster used when an episode has no artwork of its own.
   const fallbackPosterUrl = useMemo(() => {
     const videoPath = selectedItem?.videoPath;
     if (!videoPath) return null;
@@ -309,6 +324,7 @@ export const App = () => {
   };
 
   useEffect(() => {
+    // Inbox changes (e.g. organized files) alter the library; refetch debounced.
     if (route.page !== 'library') return;
     let active = true;
     const timer = window.setTimeout(() => {
@@ -401,6 +417,7 @@ export const App = () => {
             : '/inbox',
       );
     } catch (requestError) {
+      // Occupied destination: let the user compare, replace, or drop the new copy.
       if (
         requestError instanceof ApiRequestError &&
         requestError.code === 'destination_exists' &&
@@ -429,6 +446,7 @@ export const App = () => {
         const stem = videoPath
           .slice(0, videoPath.lastIndexOf('.'))
           .toLowerCase();
+        // Only files sharing the video's stem (or its known artwork) are removed.
         const paths = associatedFiles.filter((path) => {
           const lower = path.toLowerCase();
           return (

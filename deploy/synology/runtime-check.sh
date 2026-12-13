@@ -1,4 +1,6 @@
 #!/bin/sh
+# Preflight check for the NAS: confirms Node.js 22 on ARM64 and that the native
+# better-sqlite3 module loads, using an in-memory database.
 set -eu
 
 SCRIPT_DIR=$(CDPATH= cd "$(dirname "$0")" && pwd)

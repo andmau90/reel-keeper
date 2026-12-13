@@ -1,3 +1,7 @@
+/**
+ * Client-side route. For `detail`, `from` records the originating list so the
+ * back link and sidebar highlight return to the right place.
+ */
 export type Route =
   | { page: 'inbox' }
   | { page: 'library'; category: 'movies' | 'tv' }
@@ -9,6 +13,10 @@ export type Route =
       from: 'inbox' | 'library-movies' | 'library-tv';
     };
 
+/**
+ * Parses the current `window.location` into a {@link Route}.
+ * Unknown paths fall back to the inbox; legacy `library` and `tv` aliases are accepted.
+ */
 export const readRoute = (): Route => {
   const segments = window.location.pathname
     .split('/')

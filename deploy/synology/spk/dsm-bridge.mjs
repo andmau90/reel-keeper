@@ -1,3 +1,14 @@
+/**
+ * CGI behind the native DSM panel (/webman/3rdparty/ReelKeeper). Request flow:
+ * DSM -> this CGI -> launcher admin API on 127.0.0.1:3001.
+ *
+ * Security model: the DSM session is verified with authenticate.cgi and the
+ * user must belong to the administrators group before anything is forwarded.
+ * Only the four whitelisted actions below are reachable, with their fixed
+ * methods; POSTs must be JSON and at most 16 KiB. The bridge adds a matching
+ * Origin header for the launcher's CSRF check and, when a password is
+ * configured, Basic credentials read from reelkeeper.env.
+ */
 import { Buffer } from 'node:buffer';
 import { spawn } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
@@ -9,6 +20,7 @@ import { URLSearchParams } from 'node:url';
 // pannello nativo all'API amministrativa del launcher su loopback.
 const packageVar = '/var/packages/ReelKeeper/var';
 const webPort = 3001;
+// Whitelist: action name -> [HTTP method, launcher path]. Anything else is rejected.
 const routes = {
   status: ['GET', '/package-admin/api'],
   log: ['GET', '/package-admin/api/log'],
@@ -16,6 +28,7 @@ const routes = {
   restart: ['POST', '/package-admin/api/restart'],
 };
 
+/** Writes a CGI response with a JSON body. */
 function output(status, value) {
   process.stdout.write(
     `Status: ${status}\r\nContent-Type: application/json; charset=utf-8\r\n` +
@@ -24,6 +37,7 @@ function output(status, value) {
   );
 }
 
+/** Runs a command and returns its trimmed stdout, or '' on any failure. */
 function capture(command, args) {
   return new Promise((done) => {
     const child = spawn(command, args, {
@@ -37,6 +51,7 @@ function capture(command, args) {
   });
 }
 
+/** Reads the CGI request body, bounded by CONTENT_LENGTH and 16 KiB. */
 async function readBody() {
   const length = Number(process.env.CONTENT_LENGTH ?? 0);
   if (!Number.isInteger(length) || length < 0 || length > 16384) {
@@ -54,6 +69,7 @@ async function readBody() {
   return Buffer.concat(chunks);
 }
 
+/** Reads REELKEEPER_ACCESS_PASSWORD from the private env file; '' when unset or unreadable. */
 async function accessPassword() {
   try {
     const text = await readFile(`${packageVar}/reelkeeper.env`, 'utf8');
@@ -65,6 +81,7 @@ async function accessPassword() {
   }
 }
 
+/** Relays the request to the launcher admin API with a 60 s timeout. */
 function forward(method, path, body, password) {
   return new Promise((done, fail) => {
     const headers = { Origin: `http://127.0.0.1:${webPort}` };

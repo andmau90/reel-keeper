@@ -5,9 +5,11 @@ import { useVideoFileInfo } from './useVideoFileInfo';
 import './VideoFileInfoBox.css';
 
 interface VideoFileInfoBoxProps {
+  /** Library video path whose technical details are loaded. */
   videoPath: string;
 }
 
+/** Panel with technical details (container, codecs, tracks) of a library video. */
 export const VideoFileInfoBox = ({ videoPath }: VideoFileInfoBoxProps) => {
   const { file, error, isLoading } = useVideoFileInfo(videoPath);
   return (

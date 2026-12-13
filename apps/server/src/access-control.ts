@@ -1,5 +1,10 @@
+/**
+ * HTTP Basic password check used to protect the API when a password is set.
+ * Pure helper: reads no state and performs no I/O.
+ */
 import { createHash, timingSafeEqual } from 'node:crypto';
 
+// Hashing both sides gives equal-length buffers, as timingSafeEqual requires.
 const digest = (value: string) => createHash('sha256').update(value).digest();
 
 /**

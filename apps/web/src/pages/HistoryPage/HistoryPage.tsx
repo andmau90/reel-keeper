@@ -14,6 +14,11 @@ import { Button } from '../../design-system/Button/Button';
 import { ConfirmDialog } from '../../design-system/ConfirmDialog/ConfirmDialog';
 import { useConfirm } from '../../design-system/ConfirmDialog/useConfirm';
 
+/**
+ * Route page listing recorded file-operation batches. Undo asks for
+ * confirmation and is sent with `approved: true`; the server refuses to
+ * overwrite files changed afterwards. The list is fetched once and on demand.
+ */
 export const HistoryPage = () => {
   const confirmation = useConfirm();
   const [batches, setBatches] = useState<ApiHistoryBatch[]>([]);

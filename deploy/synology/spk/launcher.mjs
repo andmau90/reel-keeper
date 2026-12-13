@@ -1,3 +1,15 @@
+/**
+ * Entry point of the DSM package. Runs the web server (default port 3001) that
+ * serves the built web app, proxies /api/* to the backend on 127.0.0.1:3000 and
+ * hosts the /package-admin handler. It also supervises the backend
+ * (supervisor.js), tracking its state for the admin page.
+ *
+ * Security model: the backend listens on loopback only, so this server is the
+ * single network entry point. When REELKEEPER_ACCESS_PASSWORD is set, every
+ * request, admin included, needs HTTP Basic auth (constant-time comparison);
+ * without it the server logs a warning. Static files reject dot segments and
+ * symlinks that resolve outside the web root.
+ */
 import { spawn } from 'node:child_process';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { Buffer } from 'node:buffer';
@@ -27,6 +39,8 @@ const accessPassword = process.env.REELKEEPER_ACCESS_PASSWORD?.trim() ?? '';
 if (accessPassword && accessPassword.length < 8) {
   throw new Error('REELKEEPER_ACCESS_PASSWORD must have 8 or more characters.');
 }
+// Same Basic-auth check as apps/server/src/access-control.ts, duplicated because
+// the package launcher does not import the server code.
 const digest = (value) => createHash('sha256').update(value).digest();
 function isAuthorized(header) {
   const match = /^Basic\s+([A-Za-z0-9+/=]+)$/i.exec(header ?? '');
@@ -51,6 +65,7 @@ const types = {
   '.woff2': 'font/woff2',
 };
 
+/** Resolves true when the backend answers /api/health with 200 within 500 ms. */
 function probeHealth() {
   return new Promise((done) => {
     const request = httpRequest(
@@ -71,10 +86,16 @@ function probeHealth() {
   });
 }
 
+// backendStatus: stopped | configuration_required | starting | running | error.
 let backend;
 let backendStatus = 'stopped';
 let stopping = false;
 let restarting = false;
+/**
+ * Starts the backend with library roots and TMDB token taken from the private
+ * package settings (falling back to the environment). Without a library root and
+ * token it stays in configuration_required. Waits up to ~10 s for the health check.
+ */
 async function startBackend() {
   const settings = await loadPackageSettings();
   const env = {
@@ -124,6 +145,7 @@ async function startBackend() {
   backendStatus = 'error';
   console.error('Backend did not become ready; inspect its logs.');
 }
+/** Stops the backend (SIGTERM, 30 s limit) and starts it again so new settings apply; the exit handler ignores this planned exit. */
 async function restartBackend() {
   restarting = true;
   try {
@@ -176,6 +198,7 @@ const admin = createAdminHandler({
 });
 await startBackend();
 
+// Request order: authentication, package admin, API proxy, then static files.
 const server = createServer(async (req, res) => {
   const rawPath = (req.url ?? '/').split('?')[0];
   if (accessPassword && !isAuthorized(req.headers.authorization)) {
@@ -226,6 +249,7 @@ const server = createServer(async (req, res) => {
       res.writeHead(400).end();
       return;
     }
+    // Paths with an extension are assets; anything else is served index.html for the SPA router.
     const requested = extname(path)
       ? resolve(webRoot, `.${path}`)
       : resolve(webRoot, 'index.html');
@@ -256,6 +280,7 @@ const server = createServer(async (req, res) => {
   }
 });
 
+/** Idempotent shutdown: closes the web server and asks the backend to stop. */
 function shutdown() {
   if (stopping) return;
   stopping = true;

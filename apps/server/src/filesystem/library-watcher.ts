@@ -1,3 +1,9 @@
+/**
+ * Library watcher and persistent inbox. Polls the library, records each video's
+ * file signature, promotes files to recognition only after they stay unchanged
+ * for enough polls, recognizes one item at a time and optionally auto-accepts
+ * high-confidence matches. State lives in the inbox_items SQLite table.
+ */
 import { randomUUID } from 'node:crypto';
 import { lstat } from 'node:fs/promises';
 import { resolve } from 'node:path';
@@ -13,6 +19,13 @@ import {
 import { scanLibrary } from './library-scanner.js';
 import type { InboxEventBus } from '../inbox-events.js';
 
+/**
+ * Lifecycle of an inbox item:
+ * observing -> queued (file stable) -> processing -> candidates_found | needs_review | error;
+ * organized marks an already correctly placed movie; missing marks a vanished file.
+ * A changed file signature resets the item to observing; processing items
+ * are re-queued at startup.
+ */
 export type InboxStatus =
   | 'observing'
   | 'queued'
@@ -23,6 +36,7 @@ export type InboxStatus =
   | 'missing'
   | 'organized';
 
+/** Subset of inbox_items columns the watcher needs. */
 interface InboxRow {
   id: string;
   source_path: string;
@@ -34,6 +48,10 @@ interface InboxRow {
   media_type: 'movie' | 'episode';
 }
 
+/**
+ * One file (or folder with several videos) seen by a scan. The signature is a JSON
+ * of path/size/mtime for every video: any change means the file is still being written.
+ */
 interface ObservedFile {
   sourcePath: string;
   videoPath: string | null;
@@ -47,6 +65,7 @@ const ScoredMovieCandidatesSchema = z.array(ScoredMovieCandidateSchema);
 /**
  * Persisted queue item exposed for inbox views and later API endpoints.
  */
+/** Inbox row with parsed candidates and the accepted TMDB id from movie_metadata_state. */
 export interface InboxItem {
   id: string;
   sourcePath: string;
@@ -82,6 +101,7 @@ export class InboxRematchError extends Error {
   }
 }
 
+// Consecutive empty scans tolerated before items are marked missing.
 const EMPTY_SCANS_BEFORE_MISSING = 3;
 
 /**
@@ -99,6 +119,7 @@ export class LibraryWatcher {
   private readonly inboxEvents: InboxEventBus | undefined;
   private readonly acceptCandidate:
     ((item: InboxItem, tmdbId: number) => Promise<void>) | undefined;
+  // Tracks an in-flight automatic acceptance so scans wait for it to finish.
   private acceptancePromise: Promise<void> | undefined;
   private readonly now: () => number;
   private timer: NodeJS.Timeout | undefined;
@@ -218,14 +239,17 @@ export class LibraryWatcher {
     await this.waitForIdle();
   }
 
+  /** Paused watchers keep scanning but do not start recognition. */
   setPaused(paused: boolean): void {
     this.paused = paused;
   }
 
+  /** Toggles automatic acceptance of high-confidence matches. */
   setAutomaticWrites(enabled: boolean): void {
     this.automaticWrites = enabled;
   }
 
+  /** Replaces the exclusion patterns in place. */
   setExclusions(exclusions: string[]): void {
     this.exclusions.splice(0, this.exclusions.length, ...exclusions);
   }
@@ -257,6 +281,7 @@ export class LibraryWatcher {
     }
   }
 
+  /** Scans under the library lock, after any automatic acceptance has finished, so a scan never sees half-moved files. */
   private async scanAndRecord(): Promise<void> {
     await this.acceptancePromise;
     if (this.inboxEvents) {
@@ -268,6 +293,11 @@ export class LibraryWatcher {
     }
   }
 
+  /**
+   * Observes every video, records the observations, then marks vanished items
+   * missing. Episodes are tracked per file; a movie folder with exactly one video
+   * is tracked by that video, otherwise by the folder (and later needs review).
+   */
   private async scanAndRecordUnlocked(): Promise<void> {
     const scan = await scanLibrary(this.libraryRoot);
     const root = resolve(this.libraryRoot);
@@ -360,6 +390,14 @@ export class LibraryWatcher {
     }
   }
 
+  /**
+   * Stable-poll logic. A new file starts at 0 stable intervals. A changed signature
+   * (or a reappearing file) resets the item and clears stale recognition data.
+   * An unchanged file counts as one stable interval only if at least one poll
+   * interval has passed since the last sample; after stablePolls intervals an
+   * observing item becomes queued (or needs_review when the folder holds several
+   * videos). Organized items are only touched to refresh last_seen_at.
+   */
   private recordObservation(
     observation: ObservedFile,
     now: string,
@@ -493,6 +531,7 @@ export class LibraryWatcher {
     }
   }
 
+  /** Starts the single-worker queue unless paused or already running; restarts itself if items were queued meanwhile. */
   private startWorker(): void {
     if (this.paused) {
       return;
@@ -510,6 +549,7 @@ export class LibraryWatcher {
       });
   }
 
+  /** Processes queued items oldest first, one at a time; when empty, runs automatic acceptance. */
   private async drainQueue(): Promise<void> {
     while (true) {
       const item = this.database
@@ -538,6 +578,11 @@ export class LibraryWatcher {
     }
   }
 
+  /**
+   * Auto-accepts an item only when the best score is strictly above 90 (exactly 90
+   * needs manual review), no other candidate ties it, and the file is unchanged
+   * since it was fingerprinted. A failure marks the item as error and never aborts the rest.
+   */
   private async acceptHighConfidenceItems(): Promise<void> {
     if (!this.acceptCandidate || !this.automaticWrites) {
       return;
@@ -597,6 +642,11 @@ export class LibraryWatcher {
     }
   }
 
+  /**
+   * Recognizes one item. The file signature is checked before and after the
+   * (slow) TMDB lookup, and the final UPDATE is conditioned on status and
+   * signature, so results for a file that changed meanwhile are discarded.
+   */
   private async processItem(item: InboxRow): Promise<void> {
     if (!item.video_path) {
       this.setReview(item, 'multiple_videos');
@@ -666,6 +716,7 @@ export class LibraryWatcher {
     }
   }
 
+  /** Sends an item to manual review with a reason. */
   private setReview(item: InboxRow, reason: string): void {
     this.database
       .prepare(
@@ -677,6 +728,7 @@ export class LibraryWatcher {
     this.publishInboxItem(item.id);
   }
 
+  /** Notifies subscribers; a failure to read or publish is reported, not thrown. */
   private publishInboxItem(id: string): void {
     if (!id) {
       return;
@@ -691,6 +743,7 @@ export class LibraryWatcher {
     }
   }
 
+  /** Case-insensitive match of a library-relative path against prefixes or wildcard (star, question mark) globs. */
   private isExcluded(path: string): boolean {
     const normalized = path.replaceAll('\\', '/').toLowerCase();
     return this.exclusions.some((pattern) => {
@@ -713,6 +766,7 @@ export class LibraryWatcher {
     });
   }
 
+  /** True when at least one item is waiting for recognition. */
   private hasQueuedItems(): boolean {
     return Boolean(
       this.database
@@ -840,6 +894,7 @@ export async function rematchInboxItem(
   return updatedItem;
 }
 
+/** Inbox row as selected, with candidates still JSON text. */
 type RawInboxItem = Omit<
   InboxItem,
   'candidates' | 'accepted' | 'acceptedTmdbId'
@@ -847,6 +902,7 @@ type RawInboxItem = Omit<
   candidates: string;
 };
 
+/** Column aliases mapping snake_case columns onto InboxItem fields. */
 const INBOX_ITEM_SELECT = `SELECT id, source_path AS sourcePath,
                                   video_path AS videoPath,
                                   file_signature AS fileSignature,
@@ -860,6 +916,7 @@ const INBOX_ITEM_SELECT = `SELECT id, source_path AS sourcePath,
                                   last_seen_at AS lastSeenAt
                            FROM inbox_items`;
 
+/** Builds an InboxItem, validating candidates and looking up the accepted TMDB id for the video. */
 function toInboxItem(row: RawInboxItem, database: SqliteDatabase): InboxItem {
   const episode = parseEpisodeFilename(row.videoPath ?? row.sourcePath);
   const candidates = parseCandidates(row.candidates);
@@ -910,6 +967,10 @@ function isOrganizedMovieFolder(
   );
 }
 
+/**
+ * Takes a size/mtime snapshot of each video with lstat. Symlinks and non-files are
+ * rejected; a file that vanished yields null (so it is treated as missing).
+ */
 async function observeVideo(
   root: string,
   sourcePath: string,
@@ -946,6 +1007,7 @@ async function observeVideo(
   };
 }
 
+/** Fingerprints a single video; throws if it disappeared. */
 async function signatureForVideo(
   root: string,
   videoPath: string,
@@ -957,11 +1019,13 @@ async function signatureForVideo(
   return observation.signature;
 }
 
+/** Parses stored candidates and validates them against the shared schema. */
 function parseCandidates(serialized: string): ScoredMovieCandidate[] {
   const candidates: unknown = JSON.parse(serialized);
   return ScoredMovieCandidatesSchema.parse(candidates);
 }
 
+/** Rejects empty, dot, backslash or drive-letter segments so paths stay inside the root. */
 function validateVideoPath(videoPath: string): string[] {
   const segments = videoPath.split('/');
   if (
@@ -979,6 +1043,7 @@ function validateVideoPath(videoPath: string): string[] {
   return segments;
 }
 
+/** Type guard used to filter out idle promise slots. */
 function isPromise(value: Promise<void> | undefined): value is Promise<void> {
   return value !== undefined;
 }

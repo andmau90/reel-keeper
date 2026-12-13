@@ -8,6 +8,7 @@ interface SeriesSeasonProps {
   onOpen: (id: string) => void;
 }
 
+/** Collapsible season listing its episodes; season 0 is shown as "Speciali". Episodes link to the inbox only when they have an item. */
 export const SeriesSeason = ({ season, onOpen }: SeriesSeasonProps) => (
   <details className="series-season">
     <summary>

@@ -1,3 +1,8 @@
+/**
+ * Pure movie filename parser: extracts a normalized title, release year and
+ * extension from a file or folder name, flagging missing or ambiguous years
+ * for review. No I/O.
+ */
 const VIDEO_EXTENSION =
   /\.(mkv|mp4|avi|mov|wmv|m4v|mpg|mpeg|ts|m2ts|webm|flv|ogv|3gp)$/i;
 const YEAR_TOKEN =

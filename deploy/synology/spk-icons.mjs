@@ -1,3 +1,7 @@
+/**
+ * Dependency-free PNG renderer for the package icon (supersampled vector
+ * shapes encoded with zlib), so the build needs no image tooling.
+ */
 import { Buffer } from 'node:buffer';
 import { crc32, deflateSync } from 'node:zlib';
 

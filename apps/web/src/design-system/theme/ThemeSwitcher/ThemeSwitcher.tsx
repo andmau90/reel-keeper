@@ -4,6 +4,7 @@ import { Select } from '../../Select/Select';
 import { useTheme } from '../hooks/useTheme';
 import './ThemeSwitcher.css';
 
+/** Select ("Aspetto") for choosing automatic, light or dark theme. */
 export const ThemeSwitcher = () => {
   const id = useId();
   const { preference, setPreference } = useTheme();

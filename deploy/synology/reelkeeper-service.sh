@@ -1,4 +1,7 @@
 #!/bin/sh
+# Starts, stops, restarts or reports the status of the ReelKeeper supervisor
+# (apps/server/dist/supervisor.js) as a background process tracked by a PID
+# file. Usage: reelkeeper-service.sh {start|stop|restart|status}
 set -eu
 
 SCRIPT_DIR=$(CDPATH= cd "$(dirname "$0")" && pwd)

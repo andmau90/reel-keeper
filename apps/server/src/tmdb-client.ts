@@ -1,5 +1,12 @@
+/**
+ * TMDB access: movie and TV search/details with Italian-first results filled
+ * from English, schema-validated responses, a pluggable TTL cache, retrying
+ * fetch and artwork download. This is the only module that talks to TMDB.
+ */
 import { z } from 'zod';
 
+// Raw TMDB payload schemas (snake_case, mostly nullish) are validated and then
+// normalized into the camelCase result types below.
 const TmdbSearchResponseSchema = z.object({
   results: z.array(
     z.object({
@@ -85,6 +92,7 @@ const TmdbTvDetailsResponseSchema = z.object({
     .optional(),
 });
 
+// Search results are cached 15 minutes by default; keys include language and year.
 const TMDB_API_URL = 'https://api.themoviedb.org/3/search/movie';
 const ENGLISH_FALLBACK_LANGUAGE = 'en-US';
 const DEFAULT_CACHE_TTL_MS = 15 * 60 * 1000;
@@ -212,11 +220,13 @@ export interface TmdbClientOptions {
   cache?: TmdbSearchCache;
 }
 
+/** One in-memory cache entry. */
 interface CachedSearch {
   expiresAt: number;
   payload: unknown;
 }
 
+/** Default cache; set() also evicts entries that are already expired. */
 class MemoryTmdbSearchCache implements TmdbSearchCache {
   private readonly cache = new Map<string, CachedSearch>();
 
@@ -323,6 +333,7 @@ export class TmdbClient {
     return mergeSearchResults(primaryResults, englishResults);
   }
 
+  /** TV counterpart of searchMovies; shows are mapped onto the movie result shape (name -> title, first air date -> release date). */
   async searchTvShows(
     query: string,
     year?: number,
@@ -369,6 +380,7 @@ export class TmdbClient {
     );
   }
 
+  /** Fetches series-level details (mapped onto TmdbMovieDetails). */
   async getTvShowDetails(
     showId: number,
     language = 'it-IT',
@@ -376,6 +388,7 @@ export class TmdbClient {
     return this.fetchTvDetails(showId, '', language);
   }
 
+  /** Fetches season details; the season number is range-checked before building the URL. */
   async getTvSeasonDetails(
     showId: number,
     season: number,
@@ -386,6 +399,7 @@ export class TmdbClient {
     return this.fetchTvDetails(showId, `/season/${season}`, language);
   }
 
+  /** Fetches episode details; season and episode are range-checked before building the URL. */
   async getTvEpisodeDetails(
     showId: number,
     season: number,
@@ -408,6 +422,11 @@ export class TmdbClient {
     );
   }
 
+  /**
+   * Shared TV details fetch for show, season and episode. The response is checked
+   * against the requested id/season/episode so a mismatched answer is rejected,
+   * and a missing overview is filled from English.
+   */
   private async fetchTvDetails(
     showId: number,
     suffix: string,
@@ -509,6 +528,7 @@ export class TmdbClient {
     imagePath: string,
     size: 'w500' | 'w780' | 'original',
   ): Promise<Uint8Array> {
+    // Strict path and size allow-lists keep the request on TMDB's image host.
     const segments = imagePath.split('/').slice(1);
     if (
       !/^\/[A-Za-z0-9_./-]+$/.test(imagePath) ||
@@ -549,6 +569,7 @@ export class TmdbClient {
     return bytes;
   }
 
+  /** One cached movie search in a single language. */
   private async fetchSearch(
     query: string,
     year: number | undefined,
@@ -578,6 +599,7 @@ export class TmdbClient {
     return results;
   }
 
+  /** One cached details lookup (with credits) in a single language. */
   private async fetchMovieDetails(
     movieId: number,
     language: string,
@@ -603,6 +625,7 @@ export class TmdbClient {
     return details;
   }
 
+  /** GET with bearer auth and a 10s timeout; 401 and 429 get specific messages. */
   private async fetchJson(url: string): Promise<unknown> {
     const response = await this.fetcher(url, {
       headers: {
@@ -632,6 +655,11 @@ export class TmdbClient {
   }
 }
 
+/**
+ * Wraps fetch with up to 4 attempts and exponential backoff (250ms base) on
+ * network errors, 408 and 5xx. 429 is not retried: it is returned so the caller
+ * reports the rate limit.
+ */
 const withRetry =
   (fetcher: typeof fetch): typeof fetch =>
   async (input, init) => {
@@ -661,6 +689,7 @@ const withRetry =
     return lastResponse as Response;
   };
 
+/** Normalizes a raw search hit; falls back to the original title when the localized one is empty. */
 function toSearchResult(
   result: z.infer<typeof TmdbSearchResponseSchema>['results'][number],
 ): TmdbMovieSearchResult {
@@ -680,6 +709,10 @@ function toSearchResult(
   });
 }
 
+/**
+ * Merges two language result lists by TMDB id: primary order first, then English-only
+ * hits. Each field prefers the primary (localized) value. Entries without any title are dropped.
+ */
 function mergeSearchResults(
   primaryResults: TmdbMovieSearchResult[],
   englishResults: TmdbMovieSearchResult[],
@@ -726,6 +759,7 @@ function mergeSearchResults(
   return merged;
 }
 
+/** Normalizes raw details: trims text, dedupes names, keeps directors only and sorts cast by billing order. */
 function toMovieDetails(
   response: z.infer<typeof TmdbMovieDetailsResponseSchema>,
 ): TmdbMovieDetails {
@@ -768,6 +802,7 @@ function toMovieDetails(
   });
 }
 
+/** True when any field an NFO uses is empty, so an English fetch is worthwhile. */
 function hasMissingDetails(details: TmdbMovieDetails): boolean {
   return (
     !details.overview ||
@@ -779,6 +814,7 @@ function hasMissingDetails(details: TmdbMovieDetails): boolean {
   );
 }
 
+/** Fills empty primary-language fields from the English details. */
 function mergeMovieDetails(
   primary: TmdbMovieDetails,
   english: TmdbMovieDetails,
@@ -809,6 +845,7 @@ function uniqueNames(names: string[]): string[] {
   return [...new Set(names.map((name) => name.trim()).filter(Boolean))];
 }
 
+/** Extracts the year from a strict YYYY-MM-DD date, else null. */
 function parseReleaseYear(releaseDate: string | null): number | null {
   const year = releaseDate?.match(/^(\d{4})-\d{2}-\d{2}$/)?.[1];
   return year ? Number(year) : null;

@@ -1,3 +1,9 @@
+/**
+ * Routes for comparing videos: technical file info, the existing-versus-incoming
+ * replacement preview, and resolving a movie folder that holds two videos
+ * (keep one, or split into two folders). Previews are read-only; resolving
+ * runs through OperationExecutor under the library lock and needs approval.
+ */
 import type { FastifyInstance } from 'fastify';
 import { randomUUID } from 'node:crypto';
 import { basename, dirname } from 'node:path';
@@ -42,14 +48,17 @@ export interface VideoRouteOptions {
   operationExecutor?: Pick<OperationExecutor, 'executePlan'>;
 }
 
+/** Expected, user-facing failure of a replacement preview (answered with 409). */
 class ReplacementPreviewError extends Error {
   override name = 'ReplacementPreviewError';
 }
 
+/** Expected, user-facing failure of a video selection (answered with 409). */
 class VideoSelectionError extends Error {
   override name = 'VideoSelectionError';
 }
 
+/** A movie folder with exactly two movie videos and the files each one owns. */
 interface SelectionFolder {
   folderPath: string;
   existingPaths: string[];
@@ -58,6 +67,7 @@ interface SelectionFolder {
   right: { videoPath: string; linkedFiles: string[] };
 }
 
+/** File name without directory and extension. */
 const fileStem = (path: string): string => {
   const name = basename(path);
   const dot = name.lastIndexOf('.');
@@ -80,6 +90,10 @@ const ownedFiles = (
   ];
 };
 
+/**
+ * Locates the folder behind an inbox item that tracks a whole folder (no single
+ * video) and verifies against a fresh scan that it still holds exactly two movie videos.
+ */
 async function findSelectionFolder(
   libraryRoot: string,
   item: InboxItem,
@@ -124,6 +138,7 @@ async function findSelectionFolder(
   };
 }
 
+/** Describes one video for comparison from its NFO summary, poster and probed file info. */
 async function describeSelectionSide(
   libraryRoot: string,
   side: SelectionFolder['left'],
@@ -146,8 +161,14 @@ async function describeSelectionSide(
   };
 }
 
+// Same in-library trash used elsewhere; nothing is deleted outright.
 const TRASH_ROOT = '.reelkeeper-trash';
 
+/**
+ * Plans the chosen resolution. keep_left/keep_right move the other video's files to
+ * the trash; split moves the right video's files into a new folder named after it
+ * (numbered suffix if taken).
+ */
 function planSelection(
   folder: SelectionFolder,
   action: ApiVideoSelectionAction,
@@ -208,16 +229,20 @@ function planSelection(
   };
 }
 
+/** Poster file names: poster.ext or <stem>-poster.ext. */
 const POSTER = /^(?:poster|.+-poster)\.(?:jpe?g|png|webp)$/i;
 
+/** Builds the artwork endpoint URL for a library path. */
 const artworkUrl = (path: string): string => {
   const folder = dirname(path).replaceAll('\\', '/');
   return `/api/library/artwork?folderPath=${encodeURIComponent(folder)}&name=${encodeURIComponent(basename(path))}`;
 };
 
+/** True for ENOENT errors, treated as a file that changed or vanished. */
 const isNotFound = (error: unknown): boolean =>
   error instanceof Error && 'code' in error && error.code === 'ENOENT';
 
+/** Probes a library video via the symlink-safe resolver and validates the result. */
 async function describeVideo(
   libraryRoot: string,
   videoPath: string,
@@ -230,6 +255,11 @@ async function describeVideo(
   );
 }
 
+/**
+ * Builds the comparison of the copy that occupies the destination of the chosen TMDB
+ * candidate and the incoming file. Fails unless the destination really is occupied by
+ * another copy; for movies the collision is detected by the placement planner.
+ */
 async function buildReplacementPreview(
   libraryRoot: string,
   item: InboxItem,

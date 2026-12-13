@@ -5,14 +5,19 @@ import './CandidateCard.css';
 
 interface CandidateCardProps {
   result: ApiInboxItem['candidates'][number];
+  /** 1-based position, shown zero-padded. */
   rank: number;
+  /** The item already accepted a match. */
   isAccepted: boolean;
+  /** An accepted item may still be organized, so the button stays available. */
   canReorganize: boolean;
   canAccept: boolean;
+  /** TMDB ID being applied, or null; any non-null value disables all cards. */
   acceptingCandidateId: number | null;
   onAccept: (tmdbId: number) => void;
 }
 
+/** One TMDB match with its confidence score and an accept (or organize) action. */
 export const CandidateCard = ({
   result,
   rank,

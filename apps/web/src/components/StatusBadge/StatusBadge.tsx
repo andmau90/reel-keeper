@@ -5,6 +5,7 @@ interface StatusBadgeProps {
   status: ApiInboxItem['status'];
 }
 
+/** Italian label for an inbox status. */
 const statusLabel = (status: ApiInboxItem['status']): string => {
   const labels: Record<ApiInboxItem['status'], string> = {
     observing: 'In osservazione',
@@ -19,6 +20,7 @@ const statusLabel = (status: ApiInboxItem['status']): string => {
   return labels[status];
 };
 
+/** Badge for an inbox item status; the tone reflects how much attention it needs. */
 export const StatusBadge = ({ status }: StatusBadgeProps) => (
   <Badge
     tone={

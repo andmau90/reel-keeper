@@ -1,8 +1,13 @@
+/**
+ * SQLite connection setup (better-sqlite3, WAL, foreign keys) and forward-only
+ * SQL migrations from apps/server/migrations, tracked in schema_migrations.
+ */
 import { mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
 
+/** better-sqlite3 connection type used across the server. */
 type SqliteDatabase = InstanceType<typeof Database>;
 
 const MIGRATIONS_DIRECTORY = fileURLToPath(
@@ -72,6 +77,7 @@ export function applyMigrations(database: SqliteDatabase): void {
       join(MIGRATIONS_DIRECTORY, filename),
       'utf8',
     );
+    // Each migration and its bookkeeping row commit atomically.
     const apply = database.transaction(() => {
       database.exec(migration);
       database
@@ -91,4 +97,5 @@ export function applyMigrations(database: SqliteDatabase): void {
   }
 }
 
+/** Re-exported connection type for modules that only need the type. */
 export type { SqliteDatabase };

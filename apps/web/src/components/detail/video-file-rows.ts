@@ -1,14 +1,18 @@
 import type { ApiVideoFileInfo } from '@reelkeeper/shared';
 import { formatDate } from '../../utils/formatters';
 
+/** One displayable row of video file details. */
 export interface VideoFileRow {
+  /** Stable identifier, used to match rows between two files when diffing. */
   key: string;
   label: string;
   value: string;
 }
 
+/** Placeholder for values the file does not provide. */
 const UNKNOWN = '—';
 
+/** Formats bytes with binary units (1 KB = 1024 B). */
 const formatSize = (bytes: number): string => {
   const units = ['B', 'KB', 'MB', 'GB', 'TB'];
   let value = bytes;
@@ -20,6 +24,7 @@ const formatSize = (bytes: number): string => {
   return `${unit === 0 ? value : value.toFixed(2)} ${units[unit]}`;
 };
 
+/** Formats seconds as `m:ss` or `h:mm:ss`. */
 const formatRuntime = (seconds: number): string => {
   const total = Math.round(seconds);
   const hours = Math.floor(total / 3600);
@@ -38,6 +43,7 @@ const formatChannels = (channels: number): string =>
   ({ 1: 'mono', 2: 'stereo', 6: '5.1', 8: '7.1' })[channels] ??
   `${channels} canali`;
 
+/** Explanation shown when file analysis was incomplete; `null` when complete. */
 const analysisNote: Record<ApiVideoFileInfo['analysis'], string | null> = {
   complete: null,
   unsupported_container: 'Dettagli tecnici non disponibili per questo formato',

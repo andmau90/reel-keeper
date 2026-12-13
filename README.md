@@ -4,10 +4,35 @@ ReelKeeper is a self-hosted movie and TV library organizer. It identifies videos
 matches metadata, and manages Kodi-compatible metadata files. It does not play
 videos.
 
+## How it works
+
+```mermaid
+flowchart LR
+  F[Video files in the<br/>movie / TV folders] --> W[Watcher<br/>scan + wait until stable]
+  W --> R[Recognition<br/>parse name, search TMDB, score]
+  R -->|score above 90%| A[Accept automatically]
+  R -->|otherwise| I[Inbox<br/>manual review]
+  I -->|you pick a candidate| A
+  A --> O[Organize<br/>folder, NFO, artwork]
+  O --> H[(History)]
+  H -->|Undo| F
+```
+
+1. The **watcher** scans the library roots and waits until a file stops changing.
+2. **Recognition** parses the filename, queries TMDB and ranks candidates.
+3. A match **strictly above 90%** is applied automatically; anything else (including
+   exactly 90%) waits in the Inbox for you.
+4. Applying a match creates Kodi NFO/artwork files and moves the video into
+   `Title (year)/` (movies) or `Show/Season NN/` (episodes). Every write is backed
+   up and recorded, so **Undo** restores the previous state and never overwrites
+   files you edited afterwards.
+
+See [Architecture](docs/ARCHITECTURE.md#system-overview) for the full diagrams.
+
 ## Documentation
 
-- [Architecture](docs/ARCHITECTURE.md): workspace structure, runtime flows,
-  storage model, and filesystem safety boundaries.
+- [Architecture](docs/ARCHITECTURE.md): system diagrams, workspace structure, runtime
+  flows, DSM package design, storage model, and filesystem safety boundaries.
 - [Design system](docs/DESIGN-SYSTEM.md): shared UI components, visual tokens,
   adaptive themes, accessibility, and styling conventions.
 - [HTTP API](docs/API.md): endpoints, payloads, SSE events, and status codes.
@@ -56,7 +81,8 @@ produce a review result.
 
 For local development, copy `.env.example` to `.env` in the workspace root and
 set `TMDB_ACCESS_TOKEN`, `REELKEEPER_DATA_DIR`, and `MOVIE_LIBRARY_ROOT` to
-your local values. The server and recognizer load this file automatically;
+your local values. Optionally set `TV_LIBRARY_ROOT` to keep TV series in a separate
+folder (see below). The server and recognizer load this file automatically;
 existing environment variables take precedence. `.env` is ignored by Git:
 never commit or share a real token. The recognizer can be run with:
 
@@ -91,6 +117,12 @@ movie folder and move or rename the video and linked metadata/artwork files.
 
 ## TV series
 
+By default movies and series share `MOVIE_LIBRARY_ROOT`. Set `TV_LIBRARY_ROOT` (or
+the second folder field in Settings or the DSM panel) to give series their own
+root. Each root then has its own database (the TV one lives in
+`REELKEEPER_DATA_DIR/tv`), watcher and undo history, and the API merges both
+into the same Inbox, Library and History views. Files are never moved between
+the two roots.
 Episodes named `Quiet.Signal.S01E02.mkv` or `Quiet Signal - 1x02.mp4` use
 TMDB TV search, not movie search. A premiere year is optional; when omitted,
 the score uses title similarity. Equally ranked series (for example remakes)
@@ -173,7 +205,10 @@ or a damaged backup, it stops without overwriting user data.
 
 For a one-file install, `pnpm spk` builds an experimental DSM 7 package on any
 OS; see [`deploy/synology/spk/README.md`](deploy/synology/spk/README.md). The
-manual steps below remain available.
+package adds a native DSM window for status, versions, settings, logs and restart,
+while the web interface is served on port 3001 (design in
+[Architecture](docs/ARCHITECTURE.md#dsm-package)). The manual steps below remain
+available.
 
 The deployment helpers in `deploy/synology` target the DS218play's ARM64
 Node.js 22 runtime. Build the server and web app from a clean checkout:

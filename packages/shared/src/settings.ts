@@ -1,3 +1,7 @@
+/**
+ * Zod contracts for server settings and server-instance control endpoints.
+ * Responses never expose credentials such as the TMDB token.
+ */
 import { z } from 'zod';
 
 const seconds = z.number().int().min(1).max(2_147_483);

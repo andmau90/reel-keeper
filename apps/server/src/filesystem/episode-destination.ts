@@ -1,3 +1,7 @@
+/**
+ * Pure lookup over a library scan: which files already occupy a planned
+ * episode destination. Used to build replacement previews; does no I/O.
+ */
 import { extname } from 'node:path';
 import type { LibraryScanResult } from './library-scanner.js';
 

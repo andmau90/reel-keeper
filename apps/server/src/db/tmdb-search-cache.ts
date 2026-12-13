@@ -1,6 +1,11 @@
+/**
+ * SQLite-backed TMDB response cache (tmdb_cache table) implementing the
+ * TmdbSearchCache port declared by tmdb-client.ts.
+ */
 import type { TmdbSearchCache } from '../tmdb-client.js';
 import type { SqliteDatabase } from './connection.js';
 
+/** Raw tmdb_cache row; payload is JSON text. */
 interface CachedSearchRow {
   payload: string;
   expires_at: number;

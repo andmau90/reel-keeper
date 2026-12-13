@@ -1,3 +1,9 @@
+/**
+ * Fastify application factory for one library. Registers the inbox, library,
+ * metadata, artwork and delete routes plus the server, history and video route
+ * modules. Every dependency is optional and injected; a missing one yields 503.
+ * Writes require explicit approval in the request and run under the library lock.
+ */
 import Fastify from 'fastify';
 import { randomUUID } from 'node:crypto';
 import { lstat, readFile, realpath } from 'node:fs/promises';
@@ -52,6 +58,7 @@ import {
   toApiInboxItem,
 } from './library-view.js';
 
+// Only these image types, up to 15 MiB, can be previewed through /api/library/media.
 const PREVIEW_IMAGE_TYPES: Record<string, string> = {
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
@@ -271,6 +278,8 @@ export function createServer(options: ServerOptions = {}) {
     },
   );
 
+  // Library listing: movie folders and loose videos (episode-named files are
+  // excluded) plus series built from the same scan.
   server.get('/api/library', async (_request, reply) => {
     if (!options.database || !options.libraryRoot) {
       return reply.code(503).send(
@@ -417,6 +426,8 @@ export function createServer(options: ServerOptions = {}) {
             }),
           );
         }
+        // Only the video, its linked companions and folder artwork may be requested;
+        // anything else means the library changed since the client listed it.
         const available = new Set([
           parsed.data.videoPath,
           ...linkedCompanionsForVideo(entry.companions, parsed.data.videoPath),
@@ -437,6 +448,8 @@ export function createServer(options: ServerOptions = {}) {
           );
         }
 
+        // Delete means a reversible move into the in-library trash, recorded as an
+        // undoable operation batch; nothing is unlinked.
         const trashRoot = '.reelkeeper-trash';
         const trashId = randomUUID();
         const operations: MovieMovePlan['operations'] = [];
@@ -474,6 +487,7 @@ export function createServer(options: ServerOptions = {}) {
   server.post<{ Body: unknown }>(
     '/api/library/movie/delete',
     async (request, reply) => {
+      // Opt-in via configuration; the whole movie folder (or loose video and companions) goes to the trash.
       if (!options.movieDeletionEnabled) {
         return reply.code(403).send(
           ApiErrorResponseSchema.parse({
@@ -601,6 +615,8 @@ export function createServer(options: ServerOptions = {}) {
           .code(404)
           .send(ApiErrorResponseSchema.parse({ error: 'Artwork not found.' }));
       }
+      // Defense in depth: strict name/path allow-list above, symlink-safe resolution,
+      // a containment check, and a regular-file check before reading.
       const root = await realpath(options.libraryRoot);
       const absolute = await resolveSafeLibraryPath(
         root,
@@ -691,6 +707,8 @@ export function createServer(options: ServerOptions = {}) {
         }),
       );
     }
+    // Re-queues failed items and bumps their recognition job so the watcher picks
+    // them up again (status transition: error -> queued).
     const now = new Date().toISOString();
     const result = options.database
       .prepare(
@@ -751,6 +769,8 @@ export function createServer(options: ServerOptions = {}) {
             ApiErrorResponseSchema.parse({ error: 'Inbox item not found.' }),
           );
       }
+      // Manual matches are remembered by source: the series folder for episodes,
+      // the source path for movies, so later items from the same source reuse it.
       const sourceKey =
         item.mediaType === 'episode'
           ? ((item.videoPath ?? item.sourcePath)
@@ -772,6 +792,7 @@ export function createServer(options: ServerOptions = {}) {
              updated_at = excluded.updated_at`,
         )
         .run(item.mediaType, sourceKey, tmdbId, title, now, now);
+      // A manual match is stored as a single perfect candidate (score 100).
       const candidate = {
         candidate: {
           id: tmdbId,
@@ -939,12 +960,14 @@ export function createServer(options: ServerOptions = {}) {
     },
   );
 
+  // Open SSE streams are ended before close so shutdown does not hang on them.
   const eventStreams = registerHistoryRoutes(server, options);
   server.addHook('preClose', async () => {
     for (const stream of eventStreams) stream.end();
     eventStreams.clear();
   });
 
+  // The watcher's lifecycle follows the HTTP server's.
   if (options.watcher) {
     server.addHook('onReady', async () => {
       await options.watcher?.start();
@@ -957,4 +980,5 @@ export function createServer(options: ServerOptions = {}) {
   return server;
 }
 
+// Re-exported for server.ts and tests.
 export { acceptInboxCandidate, MoviePlacementReviewError };

@@ -1,3 +1,4 @@
+/** Editable metadata as text: numbers as strings, list fields one entry per line. */
 export interface MetadataFormState {
   title: string;
   originalTitle: string;

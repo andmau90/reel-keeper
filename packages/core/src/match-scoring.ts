@@ -1,3 +1,7 @@
+/**
+ * Pure scoring of TMDB candidates against a parsed filename (title similarity
+ * plus year agreement). The 90% auto-accept threshold lives in the server.
+ */
 import type { ParsedMovieName } from './filename-parser.js';
 
 /**
@@ -65,6 +69,8 @@ export function scoreMovieCandidate(
       : movie.year === candidate.year
         ? 'exact'
         : 'mismatch';
+  // Final score = 80% of the title similarity, +20 for an exact year and -20 for
+  // a mismatch, clamped to 0-100. A missing year leaves the score unchanged.
   const yearAdjustment =
     yearMatch === 'exact' ? 20 : yearMatch === 'mismatch' ? -20 : 0;
   const score = Math.max(
@@ -101,6 +107,7 @@ export function rankMovieCandidates(
     .map(({ result }) => result);
 }
 
+/** Blends token overlap (Dice, 70%) with character edit similarity (30%) on normalized titles, 0-100. */
 function calculateTitleSimilarity(left: string, right: string): number {
   const normalizedLeft = normalizeTitle(left);
   const normalizedRight = normalizeTitle(right);
@@ -128,6 +135,7 @@ function calculateTitleSimilarity(left: string, right: string): number {
   return Math.round((tokenDice * 0.7 + editSimilarity * 0.3) * 100);
 }
 
+/** Lowercases, strips diacritics and punctuation and collapses whitespace. */
 function normalizeTitle(value: string): string {
   return value
     .normalize('NFD')
@@ -138,6 +146,7 @@ function normalizeTitle(value: string): string {
     .replace(/\s+/g, ' ');
 }
 
+/** Edit distance over code points, using a single rolling row. */
 function levenshteinDistance(left: string, right: string): number {
   const leftCharacters = Array.from(left);
   const rightCharacters = Array.from(right);

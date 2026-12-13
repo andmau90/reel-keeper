@@ -1,9 +1,15 @@
+/**
+ * Process supervisor: forks server.js and restarts it when it exits with code
+ * 75 (the restart-request code). A 'shutdown' IPC message or signal stops the
+ * worker gracefully; with --watch, rebuilt JS/JSON files trigger a restart.
+ */
 import { fork, type ChildProcess } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { watch, type FSWatcher } from 'node:fs';
 
 let child: ChildProcess;
 let stopping = false;
+// Must match the exit code used by server.ts when a restart is requested.
 const restartExitCode = 75;
 const watchers: FSWatcher[] = [];
 let changeTimer: ReturnType<typeof setTimeout> | undefined;

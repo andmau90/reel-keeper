@@ -1,3 +1,7 @@
+/**
+ * Read-side helpers that shape watcher and library data for the API: inbox
+ * row mapping, NFO summaries and missing-companion detection. Read-only.
+ */
 import { lstat, readFile } from 'node:fs/promises';
 import { basename, extname, resolve } from 'node:path';
 import { ApiInboxItemSchema } from '@reelkeeper/shared';
@@ -27,6 +31,11 @@ export function toApiInboxItem(item: InboxItem) {
   });
 }
 
+/**
+ * Reads title/plot/year from an NFO. A missing file yields null; symlinks and
+ * non-files are ignored so a link can never expose data from outside the library.
+ * Other errors propagate.
+ */
 async function readNfoSummary(
   nfoPath: string,
 ): Promise<{ title: string; plot: string; year: number | null } | null> {

@@ -1,4 +1,8 @@
 #!/bin/sh
+# DSM service control script. start launches launcher.mjs with the private env
+# file; the backend is bound to 127.0.0.1:3000 and only the launcher's web
+# port (3001) is exposed. A PID is trusted only if /proc confirms it runs the
+# launcher. Exit codes follow DSM: status returns 0 when running, 3 when not.
 set -eu
 
 TARGET=${SYNOPKG_PKGDEST:-/var/packages/ReelKeeper/target}

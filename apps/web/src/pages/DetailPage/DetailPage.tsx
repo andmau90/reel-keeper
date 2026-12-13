@@ -17,24 +17,31 @@ import { useConfirm } from '../../design-system/ConfirmDialog/useConfirm';
 import './DetailPage.css';
 
 interface DetailPageProps {
+  /** Selected item; `undefined` shows a not-found state once loading is done. */
   item: ApiInboxItem | undefined;
   isLoading: boolean;
   isRematching: boolean;
+  /** Library-relative paths of the video and its companion files. */
   associatedFiles: string[];
+  /** Poster used when no poster file is associated (e.g. the series poster). */
   fallbackPosterUrl?: string | null;
   isDeletingFiles: boolean;
+  /** TMDB ID being applied, or null. */
   acceptingCandidateId: number | null;
   isDeletingMovie: boolean;
+  /** Server setting; the delete-movie button is hidden when false. */
   movieDeletionEnabled: boolean;
   isResolvingVideos: boolean;
   onBack: () => void;
   onRematch: () => void;
+  /** Starts resolving a folder that contains several videos. */
   onSelectVideos: () => void;
   onDeleteFiles: (paths: string[]) => void;
   onDeleteMovie: () => void;
   onAccept: (tmdbId: number) => void;
 }
 
+/** Italian explanation for a review reason code; unknown codes get a generic message. */
 const reviewReasonLabel = (reason: string): string => {
   const labels: Record<string, string> = {
     ambiguous_year: "L'anno nel nome del file è ambiguo.",
@@ -56,6 +63,12 @@ const reviewReasonLabel = (reason: string): string => {
   return labels[reason] ?? 'Questo elemento richiede una verifica manuale.';
 };
 
+/**
+ * Route page for one inbox item: TMDB candidates, source and file details,
+ * associated files and the metadata editor. All writes are delegated to
+ * callbacks, which ask for confirmation; leaving the editor with it open asks
+ * for confirmation here.
+ */
 export const DetailPage = ({
   item,
   isLoading,
@@ -88,6 +101,7 @@ export const DetailPage = ({
 
   const posterPath = findPosterPath(associatedFiles);
   const posterUrl = posterPath ? mediaUrl(posterPath) : fallbackPosterUrl;
+  // Rematching needs a video and an item that has already been processed.
   const canRematch =
     item.videoPath !== null &&
     (item.accepted ||
@@ -201,6 +215,7 @@ export const DetailPage = ({
                   result={result}
                   rank={index + 1}
                   isAccepted={item.acceptedTmdbId === result.candidate.id}
+                  // Paths with a folder are already organized; only root files can be reorganized.
                   canReorganize={Boolean(
                     item.videoPath && !item.videoPath.includes('/'),
                   )}

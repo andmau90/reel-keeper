@@ -1,4 +1,6 @@
 #!/bin/sh
+# DSM pre-install hook: refuses to install unless the Synology Node.js v22
+# package is present.
 set -eu
 if [ ! -x /var/packages/Node.js_v22/target/usr/local/bin/node ]; then
   echo "Installare prima il pacchetto Synology Node.js v22." >&2

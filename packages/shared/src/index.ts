@@ -1,3 +1,7 @@
+/**
+ * Zod contracts shared by server and web: request/response schemas and the
+ * types inferred from them. Pure declarations, no runtime I/O.
+ */
 import { z } from 'zod';
 export {
   ApiSettingsResponseSchema,
@@ -23,12 +27,14 @@ export const ApiHealthResponseSchema = z.object({
  */
 export type ApiHealthResponse = z.infer<typeof ApiHealthResponseSchema>;
 
+/** Validates the phase of a long-running background operation. */
 export const ActivityPhaseSchema = z.enum([
   'analyzing',
   'saving',
   'organizing',
 ]);
 
+/** Validates the list of operations currently in progress on the server. */
 export const ApiActivitySchema = z.object({
   operations: z.array(
     z.object({
@@ -39,7 +45,9 @@ export const ApiActivitySchema = z.object({
   ),
 });
 
+/** Represents the in-progress operations response. */
 export type ApiActivity = z.infer<typeof ApiActivitySchema>;
+/** Represents one background operation phase. */
 export type ActivityPhase = z.infer<typeof ActivityPhaseSchema>;
 
 /**
@@ -129,6 +137,7 @@ export const ApiLibraryFolderSchema = z.object({
   plot: z.string().nullable().optional(),
 });
 
+/** Validates a loose video file found at the movie-library root. */
 export const ApiLibraryLooseFileSchema = z.object({
   videoPath: z.string().min(1),
   companions: z.array(z.string().min(1)),
@@ -209,6 +218,7 @@ export const ApiVideoFileInfoSchema = z.object({
   ),
 });
 
+/** Represents the technical details of a video file. */
 export type ApiVideoFileInfo = z.infer<typeof ApiVideoFileInfoSchema>;
 
 /** One side of a replacement comparison: the existing or the incoming copy. */
@@ -230,7 +240,9 @@ export const ApiReplacementPreviewSchema = z.object({
   incoming: ApiReplacementSideSchema,
 });
 
+/** Represents one side of a replacement comparison. */
 export type ApiReplacementSide = z.infer<typeof ApiReplacementSideSchema>;
+/** Represents the existing-versus-incoming replacement comparison. */
 export type ApiReplacementPreview = z.infer<typeof ApiReplacementPreviewSchema>;
 
 /** Compares the two videos of a movie folder that needs a selection. */
@@ -240,17 +252,20 @@ export const ApiVideoSelectionPreviewSchema = z.object({
   right: ApiReplacementSideSchema,
 });
 
+/** Validates the resolution chosen for a folder holding two videos. */
 export const ApiVideoSelectionActionSchema = z.enum([
   'keep_left',
   'keep_right',
   'split',
 ]);
 
+/** Validates a selection request; `approved: true` is the explicit user confirmation. */
 export const ApiVideoSelectionRequestSchema = z.object({
   action: ApiVideoSelectionActionSchema,
   approved: z.literal(true),
 });
 
+/** Validates the result of a selection: the operation batch and any new folder. */
 export const ApiVideoSelectionResponseSchema = z.object({
   batchId: z.string().uuid(),
   action: ApiVideoSelectionActionSchema,
@@ -258,29 +273,35 @@ export const ApiVideoSelectionResponseSchema = z.object({
   newFolderPath: z.string().min(1).nullable(),
 });
 
+/** Represents the comparison of two videos in one movie folder. */
 export type ApiVideoSelectionPreview = z.infer<
   typeof ApiVideoSelectionPreviewSchema
 >;
+/** Represents a video selection action. */
 export type ApiVideoSelectionAction = z.infer<
   typeof ApiVideoSelectionActionSchema
 >;
 
+/** Validates a request to trash companion files of a video; requires explicit approval. */
 export const ApiLibraryCompanionDeleteRequestSchema = z.object({
   videoPath: z.string().min(1),
   filePaths: z.array(z.string().min(1)).min(1),
   approved: z.literal(true),
 });
 
+/** Validates a request to trash a movie video; requires explicit approval. */
 export const ApiLibraryMovieDeleteRequestSchema = z.object({
   videoPath: z.string().min(1),
   approved: z.literal(true),
 });
 
+/** Validates the result of a delete: the operation batch and the paths trashed. */
 export const ApiLibraryCompanionDeleteResponseSchema = z.object({
   batchId: z.string().uuid(),
   deletedPaths: z.array(z.string().min(1)),
 });
 
+/** Represents one TV series with its seasons and episodes in the library. */
 export type ApiLibrarySeries = z.infer<
   typeof ApiLibraryResponseSchema
 >['series'][number];
@@ -440,9 +461,11 @@ export type ApiMovieMetadataEditRequest = z.infer<
 export type ApiMovieMetadataEditResponse = z.infer<
   typeof ApiMovieMetadataEditResponseSchema
 >;
+/** Represents a request to accept a TMDB match and refresh metadata. */
 export type ApiMovieMetadataRefreshRequest = z.infer<
   typeof ApiMovieMetadataRefreshRequestSchema
 >;
+/** Represents the result of a metadata refresh. */
 export type ApiMovieMetadataRefreshResponse = z.infer<
   typeof ApiMovieMetadataRefreshResponseSchema
 >;

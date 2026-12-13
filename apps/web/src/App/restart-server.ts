@@ -4,6 +4,7 @@ import {
 } from '@reelkeeper/shared';
 import { requestJson } from '../utils/api';
 
+/** Resolves after one second (the polling interval); rejects if `signal` aborts. */
 const delay = (signal: AbortSignal) =>
   new Promise<void>((resolve, reject) => {
     signal.throwIfAborted();
@@ -18,6 +19,11 @@ const delay = (signal: AbortSignal) =>
     signal.addEventListener('abort', onAbort, { once: true });
   });
 
+/**
+ * Requests an approved server restart and polls until a new instance is up.
+ * Completes only when the instance ID changed and no settings still require a
+ * restart. Throws on abort, or after 90 seconds with the last observed status.
+ */
 export const restartServer = async (signal: AbortSignal): Promise<void> => {
   const { instanceId } = await requestJson(
     '/api/server/restart',
@@ -49,6 +55,7 @@ export const restartServer = async (signal: AbortSignal): Promise<void> => {
             signal: requestSignal,
           },
         );
+        // Same instance ID means the old process is still serving.
         if (next.instanceId === instanceId) continue;
         const settings = await requestJson(
           '/api/settings',

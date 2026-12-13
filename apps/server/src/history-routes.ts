@@ -1,3 +1,8 @@
+/**
+ * Routes for operation history, approved undo and the SSE event stream.
+ * Undo is limited to completed or partially undone batches and runs under the
+ * library lock; actual filesystem safety lives in OperationExecutor.
+ */
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import {
   ApiErrorResponseSchema,
@@ -82,6 +87,7 @@ export function registerHistoryRoutes(
         );
       }
 
+      // Serialize with the watcher so undo never races a running organization.
       const undo = options.operationExecutor.undoBatch.bind(
         options.operationExecutor,
         batch.id,
@@ -152,6 +158,7 @@ export function streamInboxEvents(
   const unsubscribeActivity = inboxEvents.subscribeActivity((activity) => {
     send('activity.updated', activity);
   });
+  // Comment frames keep proxies from closing an idle stream.
   const heartbeat = setInterval(() => {
     if (!response.destroyed) {
       response.write(': heartbeat\n\n');
@@ -173,6 +180,7 @@ export function streamInboxEvents(
   request.raw.on('close', cleanup);
   response.on('close', cleanup);
 
+  // New clients get the full state first, then incremental updates.
   send(
     'inbox.snapshot',
     ApiInboxListResponseSchema.parse({

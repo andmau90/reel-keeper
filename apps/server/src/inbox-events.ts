@@ -1,3 +1,7 @@
+/**
+ * In-process event hub: inbox change fan-out for SSE clients, the registry of
+ * in-progress operations, and the per-library mutex shared by watcher and routes.
+ */
 import type { InboxItem } from './filesystem/library-watcher.js';
 import { randomUUID } from 'node:crypto';
 import type { ActivityPhase, ApiActivity } from '@reelkeeper/shared';
@@ -18,6 +22,11 @@ export class InboxEventBus {
   >();
   private libraryWork: Promise<void> = Promise.resolve();
 
+  /**
+   * Runs work exclusively: calls are chained FIFO, so watcher processing and user
+   * actions on the same library never interleave. The lock is released even if
+   * work throws. It is not reentrant; nested calls would deadlock.
+   */
   async withLibraryLock<T>(work: () => Promise<T>): Promise<T> {
     const previous = this.libraryWork;
     let release!: () => void;
@@ -32,15 +41,21 @@ export class InboxEventBus {
     }
   }
 
+  /** Returns a snapshot of the operations currently in progress. */
   getActivity(): ApiActivity {
     return { operations: [...this.operations.values()] };
   }
 
+  /** Registers a listener called with the full activity list on every change; returns an unsubscribe function. */
   subscribeActivity(listener: (activity: ApiActivity) => void): () => void {
     this.activityListeners.add(listener);
     return () => this.activityListeners.delete(listener);
   }
 
+  /**
+   * Registers an in-progress operation and notifies listeners. The returned
+   * handle updates its phase or finishes it; both are no-ops once finished.
+   */
   beginActivity(phase: ActivityPhase, path: string) {
     const id = randomUUID();
     const publish = () => {

@@ -8,6 +8,7 @@ interface CheckboxProps extends Omit<
   label: ReactNode;
 }
 
+/** Checkbox wrapped in its own label, so the `label` text is its accessible name. */
 export const Checkbox = ({
   label,
   className = '',

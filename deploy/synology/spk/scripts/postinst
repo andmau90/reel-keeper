@@ -1,4 +1,6 @@
 #!/bin/sh
+# DSM post-install hook: creates the private package var directories (mode 700)
+# and a 0600 reelkeeper.env template if none exists. Existing config is kept.
 set -eu
 VAR=${SYNOPKG_PKGVAR:-/var/packages/ReelKeeper/var}
 umask 077

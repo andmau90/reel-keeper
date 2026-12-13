@@ -1,3 +1,8 @@
+/**
+ * Pure dry-run planner for placing one TV episode as
+ * Series (Year)/Season NN/Series (Year) - SxxEyy.ext. It only computes
+ * operations and review reasons; applying them is the server's job.
+ */
 import { episodeCode } from './episode-parser.js';
 import {
   formatMovieFolderName,
@@ -19,6 +24,8 @@ export function planEpisodeMove(input: {
   seriesFolder: string;
   seasonFolder: string;
 } {
+  // Reuse existing folders case-insensitively so a differently-cased series or
+  // season folder is not duplicated.
   let seriesFolder =
     input.year === null
       ? ''
@@ -70,6 +77,8 @@ export function planEpisodeMove(input: {
   ) {
     return result('review', 'invalid_path');
   }
+  // Plans are relative to the library root; any invalid segment, season outside
+  // 0-99 or episode outside 1-999 is sent to manual review.
   const occupied = new Set(
     input.existingPaths.map((path) => path.toLowerCase()),
   );
@@ -94,6 +103,8 @@ export function planEpisodeMove(input: {
       to: `${seasonFolder}/${stem}${companion.slice(sourceStem.length)}`,
     });
   }
+  // A destination already occupied by a different file, or targeted twice, is a
+  // collision; moving a file onto its own path (case-insensitively) is allowed.
   const destinations = new Set<string>();
   for (const { from, to } of targets) {
     const lower = to.toLowerCase();
@@ -117,6 +128,7 @@ export function planEpisodeMove(input: {
   return result(operations.length ? 'ready' : 'no_op', null, operations);
 }
 
+/** Accepts only relative, forward-slash paths free of ./.. and Windows-invalid characters. */
 function validPath(path: string): boolean {
   return (
     path.length > 0 &&

@@ -1,3 +1,7 @@
+/**
+ * Environment-driven server configuration. Validates paths, ports and the
+ * remote-access policy up front so the process fails fast on unsafe setups.
+ */
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { systemDirectoryNames } from './filesystem/library-scanner.js';
 
@@ -25,8 +29,10 @@ export interface ServerConfig {
   accessPassword: string | undefined;
 }
 
+// Non-loopback listening requires REELKEEPER_ALLOW_REMOTE=true and a password.
 const LOOPBACK_HOST = /^(?:localhost|127(?:\.\d{1,3}){3}|\[?::1\]?)$/i;
 
+/** True when child equals parent or lies below it (path-segment aware). */
 const containsPath = (parent: string, child: string): boolean => {
   const path = relative(parent, child);
   return (
@@ -68,6 +74,8 @@ export function loadServerConfig(
     throw new Error('REELKEEPER_DATA_DIR must be outside MOVIE_LIBRARY_ROOT.');
   }
 
+  // A TV root equal to the movie root means series share it; otherwise the two
+  // roots and the data directory must not nest.
   const tvLibraryInput = environment.TV_LIBRARY_ROOT?.trim();
   let tvLibraryRoot: string | undefined;
   if (tvLibraryInput) {
@@ -132,6 +140,7 @@ export function loadServerConfig(
   if (listenPort > 65_535) {
     throw new Error('REELKEEPER_PORT must be between 1 and 65535.');
   }
+  // setTimeout cannot represent delays above 2^31-1 ms.
   const watcherPollIntervalMs = pollIntervalSeconds * 1000;
   if (watcherPollIntervalMs > 2_147_483_647) {
     throw new Error('WATCHER_POLL_INTERVAL_SECONDS is too large.');
@@ -160,6 +169,7 @@ export function loadServerConfig(
   };
 }
 
+/** Parses an optional env value as a positive safe integer, else uses the fallback. */
 function readPositiveInteger(
   value: string | undefined,
   fallback: number,

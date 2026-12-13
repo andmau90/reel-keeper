@@ -12,6 +12,10 @@ interface DialogProps {
   onCancel: () => void;
 }
 
+/**
+ * Generic modal built on a native `<dialog>`. Escape calls `onCancel`; the
+ * dialog never closes itself. Focus is restored to the previous element on unmount.
+ */
 export const Dialog = ({
   title,
   children,

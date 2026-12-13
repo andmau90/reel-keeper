@@ -5,6 +5,7 @@ interface BadgeProps extends HTMLAttributes<HTMLSpanElement> {
   tone?: 'neutral' | 'info' | 'success' | 'warning' | 'danger';
 }
 
+/** Small inline label whose colour is chosen by `tone`. */
 export const Badge = ({
   tone = 'neutral',
   className = '',

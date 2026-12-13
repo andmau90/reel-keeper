@@ -7,6 +7,7 @@ interface MetadataFieldsProps {
   onChange: (field: keyof MetadataFormState, value: string) => void;
 }
 
+/** Form inputs in display order; `multiline` fields use a textarea. */
 const fields: Array<{
   field: keyof MetadataFormState;
   label: string;
@@ -29,6 +30,7 @@ const fields: Array<{
   },
 ];
 
+/** Grid of all editable metadata inputs. */
 export const MetadataFields = ({ form, onChange }: MetadataFieldsProps) => (
   <div className="metadata-fields">
     {fields.map(({ field, label, multiline }) => (

@@ -5,10 +5,16 @@ import { useNearViewport } from '../useNearViewport';
 import './MovieCard.css';
 
 interface MovieCardProps {
+  /** A movie folder, or a video sitting directly in the library root. */
   movie: ApiLibraryFolder | ApiLibraryLooseFile;
+  /** Called with the inbox item ID; only reachable when the movie has one. */
   onOpen: (id: string) => void;
 }
 
+/**
+ * Library card for a movie folder or loose file. It is keyboard-openable only
+ * when linked to an inbox item, and its poster loads lazily near the viewport.
+ */
 export const MovieCard = ({ movie, onOpen }: MovieCardProps) => {
   const isFolder = 'folderPath' in movie;
   const path = isFolder ? movie.folderPath : movie.videoPath;

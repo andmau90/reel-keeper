@@ -1,9 +1,15 @@
+/**
+ * Pure Kodi NFO (XML) reading, merging and editing for movies, series,
+ * seasons and episodes. Merging keeps unrelated XML content and honors field
+ * locks; this module does no file I/O.
+ */
 import type {
   MovieMetadataEditValues,
   MovieMetadataValues,
 } from '@reelkeeper/shared';
 import { XMLBuilder, XMLParser, XMLValidator } from 'fast-xml-parser';
 
+// Tags that may repeat; the parser always yields arrays for them.
 const ARRAY_TAGS = new Set([
   'actor',
   'director',
@@ -16,6 +22,7 @@ const parser = new XMLParser({
   attributeNamePrefix: '@_',
   ignoreAttributes: false,
   isArray: (tagName) => ARRAY_TAGS.has(tagName),
+  // Keep every value as text so ids and years are never silently coerced.
   parseTagValue: false,
   trimValues: true,
 });
@@ -73,11 +80,14 @@ export interface KodiNfoDocument {
   metadata: MovieMetadataValues;
 }
 
+/** Selects the NFO root element and the series/season/episode fields to write. */
 export interface KodiNfoOptions {
+  /** Root element; defaults to movie. */
   root?: 'movie' | 'tvshow' | 'season' | 'episodedetails';
   season?: number;
   episode?: number;
   showTitle?: string;
+  /** TMDB id of the series, written as tvshowid. */
   showId?: number;
 }
 
@@ -140,6 +150,8 @@ export function mergeKodiNfo(
   const movie = existingXml
     ? parseMovie(existingXml, options.root ?? 'movie')
     : {};
+  // A locked field keeps its current XML value; the setters below skip it.
+  // Empty or null TMDB values never erase existing data.
   const locked = new Set(lockedFields);
 
   setValue(movie, 'title', 'title', metadata.title, locked);
@@ -220,6 +232,7 @@ export function applyKodiNfoEdits(
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n${builder.build({ [root]: movie })}`;
 }
 
+/** Validates the XML and returns the content of the expected (or first supported) root element. */
 function parseMovie(
   xml: string,
   expectedRoot?: string,
@@ -252,6 +265,7 @@ function parseMovie(
   );
 }
 
+/** Applies a user edit: undefined leaves the tag alone, null or blank removes it. */
 function setEditedValue(
   movie: Record<string, unknown>,
   tag: string,
@@ -267,6 +281,7 @@ function setEditedValue(
   movie[tag] = String(value).trim();
 }
 
+/** Like setEditedValue for repeated tags; an empty list removes them. */
 function setEditedArray(
   movie: Record<string, unknown>,
   tag: string,
@@ -283,6 +298,7 @@ function setEditedArray(
   }
 }
 
+/** Text of a node, including the #text of nodes that carry attributes. */
 function readText(value: unknown): string {
   if (isRecord(value)) {
     return readText(value['#text']);
@@ -301,6 +317,7 @@ function positiveInteger(value: string): number | null {
   return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
 }
 
+/** Writes a TMDB scalar unless the field is locked or the value is empty. */
 function setValue(
   movie: Record<string, unknown>,
   tag: string,
@@ -344,6 +361,7 @@ function setActors(
     }));
 }
 
+/** Replaces only the themoviedb rating, leaving ratings from other sources intact. */
 function setRating(
   movie: Record<string, unknown>,
   metadata: KodiNfoMetadata,
@@ -373,6 +391,7 @@ function setRating(
   movie['ratings'] = ratings;
 }
 
+/** Upserts the tmdb uniqueid, preserving other ids and extra attributes. */
 function setTmdbId(movie: Record<string, unknown>, tmdbId: number): void {
   const ids = toArray(movie['uniqueid']);
   const index = ids.findIndex(

@@ -6,6 +6,7 @@ interface SurfaceProps extends HTMLAttributes<HTMLElement> {
   padding?: 'none' | 'md' | 'lg';
 }
 
+/** Padded container card; `as` selects the rendered element. */
 export const Surface = ({
   as: Element = 'div',
   padding = 'lg',

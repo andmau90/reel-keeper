@@ -4,9 +4,14 @@ import type {
   ApiVideoSelectionPreview,
 } from '@reelkeeper/shared';
 
+/** User decision on a video selection: an API action, or `cancel`. */
 export type VideoSelectionChoice = ApiVideoSelectionAction | 'cancel';
 
-/** Asynchronously collects the user's choice between a folder's two videos. */
+/**
+ * Asynchronously collects the user's choice between a folder's two videos.
+ * `choose` opens the dialog via `preview` and resolves on `respond`; a second
+ * concurrent request, or unmounting, resolves as `cancel`.
+ */
 export const useVideoSelectionChoice = () => {
   const [preview, setPreview] = useState<ApiVideoSelectionPreview | null>(null);
   const resolveRef = useRef<((choice: VideoSelectionChoice) => void) | null>(
