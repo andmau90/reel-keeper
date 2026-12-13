@@ -1,4 +1,4 @@
-import type { MoviePlacementRequest } from '@reelkeeper/shared';
+import type { MoviePlacementInput } from '@reelkeeper/shared';
 
 /**
  * Describes one filesystem operation in a dry-run placement plan.
@@ -50,7 +50,7 @@ export interface MovieMovePlan {
  * @param input Validated movie placement data.
  * @returns An ordered dry-run plan or a reason for manual review.
  */
-export function planMove(input: MoviePlacementRequest): MovieMovePlan {
+export function planMove(input: MoviePlacementInput): MovieMovePlan {
   if (input.movie.year === null) {
     return reviewPlan('missing_year');
   }

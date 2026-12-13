@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "build": "vite build",
-    "typecheck": "tsc -b --pretty false"
+    "typecheck": "tsc -b tsconfig.build.json --pretty false"
   },
   "dependencies": {
     "@reelkeeper/shared": "workspace:*",

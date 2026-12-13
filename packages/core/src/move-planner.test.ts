@@ -1,5 +1,5 @@
 import { formatMovieFolderName, planMove } from './move-planner.js';
-import type { MoviePlacementRequest } from '@reelkeeper/shared';
+import type { MoviePlacementInput } from '@reelkeeper/shared';
 
 const movie = { title: 'The: Amber Coast?', year: 2004 };
 const folderName = 'The - Amber Coast- (2004)';
@@ -12,7 +12,7 @@ describe('formatMovieFolderName', () => {
 
 describe('planMove', () => {
   it('moves a loose movie and its linked subtitle into a new folder', () => {
-    const input: MoviePlacementRequest = {
+    const input: MoviePlacementInput = {
       kind: 'loose_file',
       sourcePath: 'Amber.Coast.2004.1080p.mkv',
       movie: { title: 'Amber Coast', year: 2004 },
@@ -86,7 +86,7 @@ describe('planMove', () => {
   });
 
   it('renames an existing folder before renaming its files', () => {
-    const input: MoviePlacementRequest = {
+    const input: MoviePlacementInput = {
       kind: 'existing_folder',
       folderPath: 'Old Amber',
       videoPaths: ['Old Amber/rough-cut.mkv'],
@@ -123,7 +123,7 @@ describe('planMove', () => {
   });
 
   it('returns no operations when a folder and its video are already canonical', () => {
-    const input: MoviePlacementRequest = {
+    const input: MoviePlacementInput = {
       kind: 'existing_folder',
       folderPath: 'Amber Coast (2004)',
       videoPaths: ['Amber Coast (2004)/Amber Coast (2004).mkv'],
@@ -145,7 +145,7 @@ describe('planMove', () => {
   });
 
   it('keeps folder-level artwork with an existing movie folder', () => {
-    const input: MoviePlacementRequest = {
+    const input: MoviePlacementInput = {
       kind: 'existing_folder',
       folderPath: 'Amber Coast (2004)',
       videoPaths: ['Amber Coast (2004)/Amber Coast (2004).mkv'],
@@ -166,7 +166,7 @@ describe('planMove', () => {
   });
 
   it('routes a missing release year to review', () => {
-    const input: MoviePlacementRequest = {
+    const input: MoviePlacementInput = {
       kind: 'loose_file',
       sourcePath: 'Amber.Coast.mkv',
       movie: { title: 'Amber Coast', year: null },
@@ -180,7 +180,7 @@ describe('planMove', () => {
   });
 
   it('marks case-only directory renames for an intermediate name', () => {
-    const input: MoviePlacementRequest = {
+    const input: MoviePlacementInput = {
       kind: 'existing_folder',
       folderPath: 'amber coast (2004)',
       videoPaths: ['amber coast (2004)/Amber Coast (2004).mkv'],
@@ -200,7 +200,7 @@ describe('planMove', () => {
   });
 
   it('reviews folders containing multiple videos', () => {
-    const input: MoviePlacementRequest = {
+    const input: MoviePlacementInput = {
       kind: 'existing_folder',
       folderPath: 'Old Amber',
       videoPaths: ['Old Amber/one.mkv', 'Old Amber/two.mp4'],
@@ -215,13 +215,13 @@ describe('planMove', () => {
   });
 
   it('reviews unlinked companions and pre-existing destinations', () => {
-    const unmatchedCompanion: MoviePlacementRequest = {
+    const unmatchedCompanion: MoviePlacementInput = {
       kind: 'loose_file',
       sourcePath: 'Amber.Coast.2004.mkv',
       movie: { title: 'Amber Coast', year: 2004 },
       companions: ['unrelated.en.srt'],
     };
-    const occupiedDestination: MoviePlacementRequest = {
+    const occupiedDestination: MoviePlacementInput = {
       kind: 'loose_file',
       sourcePath: 'Amber.Coast.2004.mkv',
       movie: { title: 'Amber Coast', year: 2004 },
@@ -237,12 +237,12 @@ describe('planMove', () => {
   });
 
   it('reviews nested or unsafe paths instead of escaping the library root', () => {
-    const nestedFile: MoviePlacementRequest = {
+    const nestedFile: MoviePlacementInput = {
       kind: 'loose_file',
       sourcePath: 'nested/Amber.Coast.2004.mkv',
       movie: { title: 'Amber Coast', year: 2004 },
     };
-    const traversal: MoviePlacementRequest = {
+    const traversal: MoviePlacementInput = {
       kind: 'loose_file',
       sourcePath: '../outside.mkv',
       movie: { title: 'Amber Coast', year: 2004 },

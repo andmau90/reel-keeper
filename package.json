@@ -15,7 +15,7 @@
     "format": "prettier --write .",
     "plan:dry-run": "pnpm --filter @reelkeeper/server build && pnpm --filter @reelkeeper/server dry-run -- examples/loose-file.json",
     "test": "pnpm build && vitest run",
-    "typecheck": "tsc -b --pretty false"
+    "typecheck": "tsc -b tsconfig.build.json --pretty false"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

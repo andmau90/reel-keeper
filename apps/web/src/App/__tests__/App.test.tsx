@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
+import type { Mock } from 'vitest';
 import {
   act,
   fireEvent,
@@ -132,7 +133,9 @@ const mockApi = (
   initialItem: ApiInboxItem = inboxItem,
   settingsOverride: Partial<ApiSettingsResponse> = {},
   movieDeletionEnabled = false,
-): ReturnType<typeof vi.fn> => {
+): Mock<
+  (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>
+> => {
   let companionPaths = [...libraryFolder.companions];
   let movieDeleted = false;
   const fetchMock = vi.fn(
@@ -353,7 +356,7 @@ describe('App', () => {
     window.history.replaceState({}, '', '/library/film');
     render(<App />);
     expect(
-      await screen.findByRole('heading', { name: 'Film', exact: true }),
+      await screen.findByRole('heading', { name: 'Film' }),
     ).toBeInTheDocument();
     expect(
       screen.queryByRole('button', { name: 'Riavvia' }),
@@ -791,14 +794,12 @@ describe('App', () => {
       await screen.findByText('Quiet Signal · S01E02'),
     ).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Libreria' }));
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Serie TV', exact: true }),
-    );
+    fireEvent.click(screen.getByRole('button', { name: 'Serie TV' }));
     expect(
       await screen.findByRole('heading', { name: 'Quiet Signal (2020)' }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole('heading', { name: 'Serie TV', exact: true }),
+      screen.getByRole('heading', { name: 'Serie TV' }),
     ).toBeInTheDocument();
     fireEvent.click(screen.getByText('Stagione 1 · 1 episodio'));
     fireEvent.click(
@@ -832,7 +833,7 @@ describe('App', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'Libreria' }));
     expect(
-      await screen.findByRole('heading', { name: 'Film', exact: true }),
+      await screen.findByRole('heading', { name: 'Film' }),
     ).toBeInTheDocument();
     fireEvent.click(
       screen.getByRole('button', { name: 'Apri Amber Coast (2004)' }),
@@ -975,16 +976,14 @@ describe('App', () => {
     const title = await screen.findByRole('textbox', { name: 'Titolo' });
     fireEvent.change(title, { target: { value: 'Manual title' } });
     for (const label of ['Chiudi', 'Chiudi editor']) {
-      fireEvent.click(screen.getByRole('button', { name: label, exact: true }));
+      fireEvent.click(screen.getByRole('button', { name: label }));
       expect(screen.getByRole('dialog')).toHaveTextContent(
         'Chiudere senza salvare le modifiche ai metadati?',
       );
       fireEvent.click(screen.getByRole('button', { name: 'Annulla' }));
       expect(title).toHaveValue('Manual title');
     }
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Chiudi', exact: true }),
-    );
+    fireEvent.click(screen.getByRole('button', { name: 'Chiudi' }));
     fireEvent.click(screen.getByRole('button', { name: 'Conferma' }));
     await waitFor(() => expect(title).not.toBeInTheDocument());
   });

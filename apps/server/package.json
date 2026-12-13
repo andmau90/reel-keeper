@@ -12,9 +12,9 @@
     }
   },
   "scripts": {
-    "build": "tsc -b",
-    "dev": "pnpm build && concurrently --kill-others --names typescript,server \"tsc -b --watch --preserveWatchOutput\" \"node --env-file-if-exists=../../.env dist/supervisor.js --watch\"",
-    "typecheck": "tsc -b --pretty false",
+    "build": "tsc -b tsconfig.build.json",
+    "dev": "pnpm build && concurrently --kill-others --names typescript,server \"tsc -b tsconfig.build.json --watch --preserveWatchOutput\" \"node --env-file-if-exists=../../.env dist/supervisor.js --watch\"",
+    "typecheck": "tsc -b tsconfig.build.json --pretty false",
     "dry-run": "node dist/cli.js",
     "recognize": "node --env-file-if-exists=../../.env dist/recognize-cli.js",
     "start": "node --env-file-if-exists=../../.env dist/supervisor.js"

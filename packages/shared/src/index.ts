@@ -518,3 +518,8 @@ export const MoviePlacementRequestSchema = z.discriminatedUnion('kind', [
  * Represents the input needed to plan a movie's location and filenames.
  */
 export type MoviePlacementRequest = z.infer<typeof MoviePlacementRequestSchema>;
+
+/**
+ * Represents placement input before defaults for optional lists are applied.
+ */
+export type MoviePlacementInput = z.input<typeof MoviePlacementRequestSchema>;
