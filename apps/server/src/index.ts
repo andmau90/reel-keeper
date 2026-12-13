@@ -46,6 +46,7 @@ import { type ServerSettings } from './settings.js';
 import { registerServerRoutes } from './server-routes.js';
 import { registerHistoryRoutes } from './history-routes.js';
 import { registerVideoRoutes } from './video-routes.js';
+import { registerUploadRoutes } from './upload-routes.js';
 import {
   acceptInboxCandidate,
   MoviePlacementReviewError,
@@ -113,6 +114,7 @@ export function createServer(options: ServerOptions = {}) {
   const server = Fastify({ logger: options.logger ?? false });
   registerServerRoutes(server, options);
   registerVideoRoutes(server, options);
+  registerUploadRoutes(server, options);
   server.get<{ Querystring: { limit?: string; offset?: string } }>(
     '/api/inbox',
     async (request, reply) => {

@@ -172,6 +172,7 @@ export const MetadataEditor = ({
   };
 
   const canSave = tmdbId !== null && !isSaving && isDirty;
+  const wideRows = new Set(['Trama', 'Tagline', 'Cast', 'Generi', 'Studi']);
   const metadataRows =
     current && form
       ? [
@@ -302,9 +303,16 @@ export const MetadataEditor = ({
             </div>
             <dl className="metadata-view-rows">
               {metadataRows.map(([label, value]) => (
-                <div key={label}>
+                <div
+                  key={label}
+                  className={
+                    wideRows.has(String(label)) ? 'is-wide' : undefined
+                  }
+                >
                   <dt>{label}</dt>
-                  <dd>{value || 'Non disponibile'}</dd>
+                  <dd className={value ? undefined : 'is-empty'}>
+                    {value || 'Non disponibile'}
+                  </dd>
                 </div>
               ))}
             </dl>

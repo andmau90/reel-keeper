@@ -29,6 +29,8 @@ describe('TMDB TV API', () => {
             },
           ],
         });
+      if (url.pathname.endsWith('/alternative_titles'))
+        return Response.json({ id: 33, titles: [], results: [] });
       return Response.json({
         id: 1101,
         name: english ? 'Pilot' : 'Pilota',

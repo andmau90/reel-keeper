@@ -3,6 +3,7 @@ import {
   ApiInboxItemSchema,
   ApiLibraryCompanionDeleteResponseSchema,
   ApiLibraryResponseSchema,
+  ApiLibraryUploadResponseSchema,
   ApiMovieMetadataRefreshResponseSchema,
   ApiReplacementPreviewSchema,
   ApiVideoSelectionPreviewSchema,
@@ -80,6 +81,7 @@ export const App = () => {
   const [isResetting, setIsResetting] = useState(false);
   const [isRematching, setIsRematching] = useState(false);
   const [isDeletingCompanions, setIsDeletingCompanions] = useState(false);
+  const [isUploading, setIsUploading] = useState(false);
   const [acceptingCandidateId, setAcceptingCandidateId] = useState<
     number | null
   >(null);
@@ -257,6 +259,44 @@ export const App = () => {
     } finally {
       setIsDeletingCompanions(false);
     }
+  };
+
+  const uploadFiles = async (files: File[]) => {
+    const videoPath = selectedItem?.videoPath;
+    if (
+      !videoPath ||
+      isUploading ||
+      files.length === 0 ||
+      !(await confirmation.confirm(
+        `Caricare ${files.length === 1 ? `«${files[0]?.name}»` : `${files.length} file`} nella cartella del video? I file esistenti con lo stesso nome non verranno sovrascritti.`,
+      ))
+    )
+      return;
+    setIsUploading(true);
+    setError(null);
+    const failures: string[] = [];
+    for (const file of files) {
+      try {
+        await requestJson(
+          `/api/library/upload?videoPath=${encodeURIComponent(videoPath)}&name=${encodeURIComponent(file.name)}`,
+          ApiLibraryUploadResponseSchema,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/octet-stream' },
+            body: file,
+          },
+        );
+      } catch (requestError) {
+        failures.push(`${file.name}: ${errorMessage(requestError)}`);
+      }
+    }
+    try {
+      await refreshLibrary();
+    } catch (requestError) {
+      failures.push(errorMessage(requestError));
+    }
+    if (failures.length > 0) setError(failures.join(' · '));
+    setIsUploading(false);
   };
 
   const deleteMovie = async () => {
@@ -602,6 +642,7 @@ export const App = () => {
               associatedFiles={associatedFiles}
               fallbackPosterUrl={fallbackPosterUrl}
               isDeletingFiles={isDeletingCompanions}
+              isUploading={isUploading}
               acceptingCandidateId={acceptingCandidateId}
               onBack={() =>
                 navigate(
@@ -618,6 +659,7 @@ export const App = () => {
                 selectedItem && void selectVideos(selectedItem)
               }
               onDeleteFiles={(paths) => void deleteCompanions(paths)}
+              onUploadFiles={(files) => void uploadFiles(files)}
               onDeleteMovie={() => void deleteMovie()}
               isDeletingMovie={isDeletingCompanions}
               movieDeletionEnabled={movieDeletionEnabled}

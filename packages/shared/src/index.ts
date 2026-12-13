@@ -303,6 +303,11 @@ export const ApiLibraryCompanionDeleteResponseSchema = z.object({
   deletedPaths: z.array(z.string().min(1)),
 });
 
+/** Validates the response to an attachment upload into a library folder. */
+export const ApiLibraryUploadResponseSchema = z.object({
+  path: z.string().min(1),
+});
+
 /** Represents one TV series with its seasons and episodes in the library. */
 export type ApiLibrarySeries = z.infer<
   typeof ApiLibraryResponseSchema

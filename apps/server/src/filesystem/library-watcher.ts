@@ -837,7 +837,8 @@ export async function rematchInboxItem(
   if (
     item.status !== 'candidates_found' &&
     item.status !== 'needs_review' &&
-    item.status !== 'error'
+    item.status !== 'error' &&
+    item.status !== 'organized'
   ) {
     throw new InboxRematchError(
       'Wait for initial recognition to finish before rematching.',

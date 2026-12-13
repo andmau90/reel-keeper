@@ -12,6 +12,7 @@ import { fileKindLabel, findPosterPath, isImagePath, mediaUrl } from './media';
 import { Button } from '../../design-system/Button/Button';
 import { Badge } from '../../design-system/Badge/Badge';
 import { Surface } from '../../design-system/Surface/Surface';
+import { FileButton } from '../../design-system/FileButton/FileButton';
 import './DetailPage.css';
 
 interface DetailPageProps {
@@ -24,6 +25,7 @@ interface DetailPageProps {
   /** Poster used when no poster file is associated (e.g. the series poster). */
   fallbackPosterUrl?: string | null;
   isDeletingFiles: boolean;
+  isUploading: boolean;
   /** TMDB ID being applied, or null. */
   acceptingCandidateId: number | null;
   isDeletingMovie: boolean;
@@ -35,6 +37,8 @@ interface DetailPageProps {
   /** Starts resolving a folder that contains several videos. */
   onSelectVideos: () => void;
   onDeleteFiles: (paths: string[]) => void;
+  /** Attaches the chosen files to the video's folder. */
+  onUploadFiles: (files: File[]) => void;
   onDeleteMovie: () => void;
   onAccept: (tmdbId: number) => void;
 }
@@ -74,6 +78,7 @@ export const DetailPage = ({
   associatedFiles,
   fallbackPosterUrl = null,
   isDeletingFiles,
+  isUploading,
   acceptingCandidateId,
   isDeletingMovie,
   movieDeletionEnabled,
@@ -82,6 +87,7 @@ export const DetailPage = ({
   onRematch,
   onSelectVideos,
   onDeleteFiles,
+  onUploadFiles,
   onDeleteMovie,
   onAccept,
 }: DetailPageProps) => {
@@ -227,6 +233,16 @@ export const DetailPage = ({
             <span className="page-eyebrow">LIBRERIA</span>
             <h2>File associati</h2>
           </div>
+          {item.videoPath?.includes('/') && (
+            <FileButton
+              multiple
+              isLoading={isUploading}
+              disabled={isUploading}
+              onSelect={onUploadFiles}
+            >
+              Carica file
+            </FileButton>
+          )}
         </div>
         {associatedFiles.length === 0 ? (
           <p className="muted-copy">Nessun file associato a questo video.</p>
