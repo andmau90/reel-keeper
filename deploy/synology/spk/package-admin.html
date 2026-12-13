@@ -13,6 +13,11 @@
     </p>
     <p><a href="/">Apri la videoteca</a></p>
     <p id="status" role="status"></p>
+    <h2>Versioni</h2>
+    <ul id="versions"></ul>
+    <p>
+      <button id="restart" type="button">Riavvia il servizio</button>
+    </p>
     <form id="settings">
       <p>
         <label>Percorso della videoteca <input id="library" required /></label>
@@ -43,6 +48,22 @@
         document.getElementById('library').value = data.libraryRoot;
         document.getElementById('autostart').checked = data.autostart;
         status.textContent = `Servizio: ${data.status}. Token ${data.tokenConfigured ? 'configurato' : 'mancante'}.`;
+        const list = document.getElementById('versions');
+        list.replaceChildren();
+        const v = data.versions;
+        const rows = v
+          ? [
+              ['Pacchetto', v.package],
+              ['Server', v.server],
+              ['Client web', v.web],
+              ['Build', `${v.commit || 'n/d'} (${v.builtAt})`],
+            ]
+          : [['Versioni', 'non disponibili']];
+        for (const [label, value] of rows) {
+          const item = document.createElement('li');
+          item.textContent = `${label}: ${value}`;
+          list.append(item);
+        }
       }
       async function logs() {
         const response = await fetch('/package-admin/api/log');
@@ -78,6 +99,23 @@
             show(error);
           }
         });
+      document.getElementById('restart').addEventListener('click', async () => {
+        if (!confirm('Riavviare il servizio ReelKeeper?')) return;
+        status.textContent = 'Riavvio in corso…';
+        try {
+          const response = await fetch('/package-admin/api/restart', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ approved: true }),
+          });
+          const data = await response.json();
+          if (!response.ok) throw new Error(data.error);
+          await load();
+          await logs();
+        } catch (error) {
+          show(error);
+        }
+      });
       document
         .getElementById('refresh')
         .addEventListener('click', () => logs().catch(show));

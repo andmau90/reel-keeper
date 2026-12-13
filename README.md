@@ -171,6 +171,10 @@ or a damaged backup, it stops without overwriting user data.
 
 ## Synology DSM deployment
 
+For a one-file install, `pnpm spk` builds an experimental DSM 7 package on any
+OS; see [`deploy/synology/spk/README.md`](deploy/synology/spk/README.md). The
+manual steps below remain available.
+
 The deployment helpers in `deploy/synology` target the DS218play's ARM64
 Node.js 22 runtime. Build the server and web app from a clean checkout:
 

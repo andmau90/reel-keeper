@@ -10,6 +10,7 @@
   "scripts": {
     "dev:server": "pnpm --filter @reelkeeper/server dev",
     "build": "pnpm typecheck && pnpm --filter @reelkeeper/web build",
+    "spk": "node deploy/synology/build-spk.mjs",
     "lint": "eslint .",
     "format:check": "prettier --check .",
     "format": "prettier --write .",

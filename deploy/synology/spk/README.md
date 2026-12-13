@@ -30,19 +30,23 @@ redacted from log output.
 
 ## Build
 
-On a Linux ARM64 machine compatible with the target NAS, with Node.js
-22.13 or later within major version 22, pnpm 12.21.0, Python 3, tar, and
-workspace dependencies already installed:
+On any machine (Windows, macOS or Linux) with Node.js 22.13 or later within
+major version 22 or newer, pnpm 12.21.0, and workspace dependencies installed:
 
 ```sh
-sh deploy/synology/build-spk.sh
+pnpm spk
 ```
 
 The script builds the workspace, installs locked production dependencies into
-an isolated temporary staging directory for the host architecture, checks that
-the native SQLite binding loads, and creates
-`reelkeeper-0.1.0-0001-rtd1296.spk` in the workspace root. It refuses to run on
-Windows or non-ARM64 Linux. The resulting package is unsigned.
+an isolated temporary staging directory, and creates
+`reelkeeper-<version>-rtd1296.spk` in the workspace root (`--out <file>`,
+`--skip-build` and `--force` are available). `better-sqlite3` ships prebuilt
+binaries, so the package carries only the Linux ARM64 ones (checked to be a
+valid ARM64 ELF); no cross-compiler or ARM host is needed, and the binary
+cannot be loaded at build time. The archives are written by the script itself,
+so it does not depend on the host's `tar`. A `version.json` with package,
+server, web and build information is embedded. The resulting package is
+unsigned.
 
 ## Install and configure
 
@@ -67,7 +71,8 @@ automatically imported.
 The DSM shortcut opens an information page linking to the application and its
 administration page on port 3001. Changing the shortcut's visibility does not
 restrict that port. The administration page changes the library root, TMDB
-token and autostart, shows backend status and recent logs, and requests explicit
+token and autostart, shows backend status, package/server/client versions and
+recent logs, can restart the backend on its own, and requests explicit
 confirmation before saving and restarting the backend. Other existing server
 settings remain in ReelKeeper's Settings page or the private environment file.
 Saved ReelKeeper runtime overrides can take precedence over environment values;

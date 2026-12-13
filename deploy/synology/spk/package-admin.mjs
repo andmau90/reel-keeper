@@ -23,6 +23,17 @@ const autostartPath =
 const logPath =
   variableDirectory && resolve(variableDirectory, 'logs', 'reelkeeper.log');
 
+async function loadVersions() {
+  try {
+    return JSON.parse(
+      await readFile(new URL('./version.json', import.meta.url), 'utf8'),
+    );
+  } catch (error) {
+    if (error.code === 'ENOENT') return null;
+    throw error;
+  }
+}
+
 async function exists(path) {
   try {
     await lstat(path);
@@ -154,7 +165,35 @@ export function createAdminHandler({ getStatus, restartBackend }) {
             ? (await readFile(autostartPath, 'utf8')).trim() === 'true'
             : process.env.REELKEEPER_AUTOSTART !== 'false',
           status: getStatus(),
+          versions: await loadVersions(),
         });
+      }
+      if (req.url === '/package-admin/api/restart' && req.method === 'POST') {
+        const origin = req.headers.origin;
+        if (
+          !origin ||
+          new URL(origin).host !== req.headers.host ||
+          !req.headers['content-type']?.startsWith('application/json')
+        ) {
+          return respond(res, 403, { error: 'Origine non consentita.' });
+        }
+        if (updating)
+          return respond(res, 409, { error: 'Aggiornamento già in corso.' });
+        updating = true;
+        try {
+          const body = await requestJson(req);
+          if (body.approved !== true)
+            return respond(res, 400, { error: 'Conferma richiesta.' });
+          await restartBackend();
+          if (getStatus() !== 'running') {
+            return respond(res, 503, {
+              error: 'Il servizio non è pronto. Controllare i log.',
+            });
+          }
+          return respond(res, 200, { status: getStatus() });
+        } finally {
+          updating = false;
+        }
       }
       if (req.url === '/package-admin/api/log' && req.method === 'GET') {
         let text = '';
