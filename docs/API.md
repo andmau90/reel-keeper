@@ -231,6 +231,25 @@ For a destination collision, the error response additionally contains
 the existing copy, for movies and TV episodes alike; replacement does not depend
 on `REELKEEPER_ENABLE_MOVIE_DELETION`.
 
+#### Resolving a folder with two videos
+
+An inbox item with `reviewReason: "multiple_videos"` and `videoPath: null` is a
+movie folder holding several videos. For a folder with exactly two non-episode
+videos, `GET /api/inbox/{id}/videos` returns `{ folderPath, left, right }`
+(same side shape as the replacement comparison; `linkedFiles` are the files
+each video owns, folder-level artwork excluded). `POST
+/api/inbox/{id}/videos/resolve` with `{ "action": "keep_left" | "keep_right" |
+"split", "approved": true }` performs one reversible batch:
+
+- `keep_left` / `keep_right`: moves the other video and its linked files to
+  `.reelkeeper-trash`.
+- `split`: moves the right video and its linked files into a new sibling folder
+  named after the video (a ` (2)`, ` (3)`… suffix avoids collisions).
+
+Both return `409` when the folder no longer holds exactly two videos and `400`
+without approval. The watcher then picks up the resulting single-video folders
+as ordinary inbox items, so recognition and acceptance rename folders as usual.
+
 #### Replacing an existing movie or episode
 
 Sending `"replaceExisting": true` with `approved: true` moves what occupies the

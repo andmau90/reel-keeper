@@ -21,7 +21,8 @@ The core episode parser recognizes `S01E01` and `1x01`, including season-zero
 specials. Parent show folders provide the title for bare episode filenames.
 The scanner supports nested media folders with a bounded depth of eight
 directories and never follows symbolic links. Every episode has its own inbox row; multi-video
-movie folders remain ambiguous rather than being split into guessed movies.
+movie folders remain ambiguous rather than being split into guessed movies; the
+user resolves them explicitly (keep one video or split into two folders).
 
 Recognition routes episodes to `/search/tv`. TV search and show/season/episode
 detail caches are namespaced separately from movie caches and retain Italian /

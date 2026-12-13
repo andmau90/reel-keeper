@@ -543,6 +543,75 @@ describe('App', () => {
     },
   );
 
+  it('lets the user resolve a folder with two videos from the comparison dialog', async () => {
+    const item: ApiInboxItem = {
+      ...inboxItem,
+      sourcePath: 'Amber Coast (2004)',
+      videoPath: null,
+      candidates: [],
+      status: 'needs_review',
+      reviewReason: 'multiple_videos',
+    };
+    const fetchMock = mockApi(item, [], [], item);
+    const originalFetch = fetchMock.getMockImplementation();
+    if (!originalFetch) throw new Error('Missing fetch mock.');
+    const videoSide = (path: string, size: number) => ({
+      videoPath: path,
+      title: null,
+      year: null,
+      plot: null,
+      posterUrl: null,
+      linkedFiles: [path],
+      file: videoFileInfo(path, size),
+    });
+    fetchMock.mockImplementation(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (String(input) === `/api/inbox/${itemId}/videos`) {
+          return jsonResponse({
+            folderPath: 'Amber Coast (2004)',
+            left: videoSide('Amber Coast (2004)/A.mkv', 4_000_000_000),
+            right: videoSide('Amber Coast (2004)/B.mkv', 6_000_000_000),
+          });
+        }
+        if (String(input) === `/api/inbox/${itemId}/videos/resolve`) {
+          return jsonResponse({
+            batchId: '4b104e2c-8e42-4bc2-8d62-45b1aa12d0c8',
+            action: 'split',
+            newFolderPath: 'B',
+          });
+        }
+        return originalFetch(input, init);
+      },
+    );
+    window.history.replaceState({}, '', `/inbox/${itemId}`);
+    render(<App />);
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Seleziona video' }),
+    );
+    const dialog = await screen.findByRole('dialog', {
+      name: 'La cartella contiene più video',
+    });
+    expect(dialog).toHaveTextContent('SINISTRA');
+    expect(dialog).toHaveTextContent('DESTRA');
+    expect(fetchMock).not.toHaveBeenCalledWith(
+      `/api/inbox/${itemId}/videos/resolve`,
+      expect.anything(),
+    );
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Dividi in due cartelle' }),
+    );
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        `/api/inbox/${itemId}/videos/resolve`,
+        expect.objectContaining({
+          method: 'POST',
+          body: JSON.stringify({ action: 'split', approved: true }),
+        }),
+      ),
+    );
+    await waitFor(() => expect(window.location.pathname).toBe('/inbox'));
+  });
+
   it.each(['movie', 'episode'] as const)(
     'offers to discard the new %s copy only after a destination conflict',
     async (mediaType) => {

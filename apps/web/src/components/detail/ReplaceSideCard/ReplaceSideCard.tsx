@@ -10,6 +10,8 @@ interface ReplaceSideCardProps {
   /** The opposite side, used to highlight differing values. */
   other: ApiReplacementSide;
   episodeLabel: string | null;
+  /** Overrides the replacement-specific heading, badge and accessible name. */
+  labels?: { heading: string; badge: string; accessibleName: string };
 }
 
 const sideRows = (side: ApiReplacementSide): VideoFileRow[] => [
@@ -28,6 +30,7 @@ export const ReplaceSideCard = ({
   side,
   other,
   episodeLabel,
+  labels,
 }: ReplaceSideCardProps) => {
   const isOriginal = variant === 'original';
   const otherValues = new Map(
@@ -39,15 +42,20 @@ export const ReplaceSideCard = ({
   return (
     <section
       className={`replace-card replace-card--${variant}`}
-      aria-label={isOriginal ? 'Originale (sinistra)' : 'Nuovo (destra)'}
+      aria-label={
+        labels?.accessibleName ??
+        (isOriginal ? 'Originale (sinistra)' : 'Nuovo (destra)')
+      }
     >
       <header className="replace-card__header">
         <span className="replace-card__marker" aria-hidden="true">
           {isOriginal ? '−' : '+'}
         </span>
-        <strong>{isOriginal ? 'ORIGINALE' : 'NUOVO'}</strong>
+        <strong>
+          {labels?.heading ?? (isOriginal ? 'ORIGINALE' : 'NUOVO')}
+        </strong>
         <Badge tone={isOriginal ? 'danger' : 'success'}>
-          {isOriginal ? 'In libreria' : 'Copia in arrivo'}
+          {labels?.badge ?? (isOriginal ? 'In libreria' : 'Copia in arrivo')}
         </Badge>
       </header>
       <div className="replace-card__summary">

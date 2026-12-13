@@ -24,8 +24,10 @@ interface DetailPageProps {
   acceptingCandidateId: number | null;
   isDeletingMovie: boolean;
   movieDeletionEnabled: boolean;
+  isResolvingVideos: boolean;
   onBack: () => void;
   onRematch: () => void;
+  onSelectVideos: () => void;
   onDeleteFiles: (paths: string[]) => void;
   onDeleteMovie: () => void;
   onAccept: (tmdbId: number) => void;
@@ -59,8 +61,10 @@ export const DetailPage = ({
   acceptingCandidateId,
   isDeletingMovie,
   movieDeletionEnabled,
+  isResolvingVideos,
   onBack,
   onRematch,
+  onSelectVideos,
   onDeleteFiles,
   onDeleteMovie,
   onAccept,
@@ -157,11 +161,24 @@ export const DetailPage = ({
             <Badge>{item.candidates.length} RISULTATI</Badge>
           </div>
           {item.candidates.length === 0 ? (
-            <p className="muted-copy">
-              {item.reviewReason
-                ? reviewReasonLabel(item.reviewReason)
-                : 'Nessun candidato disponibile. Prova a rieseguire la ricerca.'}
-            </p>
+            <>
+              <p className="muted-copy">
+                {item.reviewReason
+                  ? reviewReasonLabel(item.reviewReason)
+                  : 'Nessun candidato disponibile. Prova a rieseguire la ricerca.'}
+              </p>
+              {item.reviewReason === 'multiple_videos' && !item.videoPath && (
+                <Button
+                  variant="primary"
+                  isLoading={isResolvingVideos}
+                  disabled={isResolvingVideos}
+                  onClick={onSelectVideos}
+                  type="button"
+                >
+                  Seleziona video
+                </Button>
+              )}
+            </>
           ) : (
             <div className="candidate-list">
               {item.candidates.map((result, index) => (

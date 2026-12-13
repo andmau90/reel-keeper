@@ -233,6 +233,38 @@ export const ApiReplacementPreviewSchema = z.object({
 export type ApiReplacementSide = z.infer<typeof ApiReplacementSideSchema>;
 export type ApiReplacementPreview = z.infer<typeof ApiReplacementPreviewSchema>;
 
+/** Compares the two videos of a movie folder that needs a selection. */
+export const ApiVideoSelectionPreviewSchema = z.object({
+  folderPath: z.string().min(1),
+  left: ApiReplacementSideSchema,
+  right: ApiReplacementSideSchema,
+});
+
+export const ApiVideoSelectionActionSchema = z.enum([
+  'keep_left',
+  'keep_right',
+  'split',
+]);
+
+export const ApiVideoSelectionRequestSchema = z.object({
+  action: ApiVideoSelectionActionSchema,
+  approved: z.literal(true),
+});
+
+export const ApiVideoSelectionResponseSchema = z.object({
+  batchId: z.string().uuid(),
+  action: ApiVideoSelectionActionSchema,
+  /** Folder created for the right video; null unless the action is `split`. */
+  newFolderPath: z.string().min(1).nullable(),
+});
+
+export type ApiVideoSelectionPreview = z.infer<
+  typeof ApiVideoSelectionPreviewSchema
+>;
+export type ApiVideoSelectionAction = z.infer<
+  typeof ApiVideoSelectionActionSchema
+>;
+
 export const ApiLibraryCompanionDeleteRequestSchema = z.object({
   videoPath: z.string().min(1),
   filePaths: z.array(z.string().min(1)).min(1),

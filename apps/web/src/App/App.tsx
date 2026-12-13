@@ -6,6 +6,8 @@ import {
   ApiLibraryResponseSchema,
   ApiMovieMetadataRefreshResponseSchema,
   ApiReplacementPreviewSchema,
+  ApiVideoSelectionPreviewSchema,
+  ApiVideoSelectionResponseSchema,
   type ApiReplacementPreview,
   type ApiSettingsResponse,
   type ApiInboxItem,
@@ -31,6 +33,8 @@ import { useConfirm } from '../design-system/ConfirmDialog/useConfirm';
 import { ReplaceComparisonDialog } from '../components/detail/ReplaceComparisonDialog/ReplaceComparisonDialog';
 import { formatEpisode } from '../utils/formatters';
 import { useReplacementChoice } from './useReplacementChoice';
+import { useVideoSelectionChoice } from './useVideoSelectionChoice';
+import { VideoSelectionDialog } from '../components/detail/VideoSelectionDialog/VideoSelectionDialog';
 
 const upsertItem = (
   items: ApiInboxItem[],
@@ -44,6 +48,8 @@ const upsertItem = (
 export const App = () => {
   const confirmation = useConfirm();
   const replacement = useReplacementChoice();
+  const videoSelection = useVideoSelectionChoice();
+  const [isResolvingVideos, setIsResolvingVideos] = useState(false);
   const [route, setRoute] = useState<Route>(readRoute);
   const [items, setItems] = useState<ApiInboxItem[]>([]);
   const [folders, setFolders] = useState<ApiLibraryFolder[]>([]);
@@ -149,6 +155,35 @@ export const App = () => {
       setError(null);
     } catch (requestError) {
       setError(errorMessage(requestError));
+    }
+  };
+
+  const selectVideos = async (item: ApiInboxItem) => {
+    if (isResolvingVideos) return;
+    setIsResolvingVideos(true);
+    setError(null);
+    try {
+      const comparison = await requestJson(
+        `/api/inbox/${encodeURIComponent(item.id)}/videos`,
+        ApiVideoSelectionPreviewSchema,
+      );
+      const choice = await videoSelection.choose(comparison);
+      if (choice === 'cancel') return;
+      await requestJson(
+        `/api/inbox/${encodeURIComponent(item.id)}/videos/resolve`,
+        ApiVideoSelectionResponseSchema,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: choice, approved: true }),
+        },
+      );
+      await refreshLibrary();
+      navigate('/inbox');
+    } catch (requestError) {
+      setError(errorMessage(requestError));
+    } finally {
+      setIsResolvingVideos(false);
     }
   };
 
@@ -520,6 +555,10 @@ export const App = () => {
                 )
               }
               onRematch={() => selectedItem && void rematch(selectedItem)}
+              isResolvingVideos={isResolvingVideos}
+              onSelectVideos={() =>
+                selectedItem && void selectVideos(selectedItem)
+              }
               onDeleteFiles={(paths) => void deleteCompanions(paths)}
               onDeleteMovie={() => void deleteMovie()}
               isDeletingMovie={isDeletingCompanions}
@@ -545,6 +584,15 @@ export const App = () => {
           message={confirmation.message}
           onCancel={() => confirmation.respond(false)}
           onConfirm={() => confirmation.respond(true)}
+        />
+      )}
+      {videoSelection.preview !== null && (
+        <VideoSelectionDialog
+          preview={videoSelection.preview}
+          onCancel={() => videoSelection.respond('cancel')}
+          onKeepLeft={() => videoSelection.respond('keep_left')}
+          onKeepRight={() => videoSelection.respond('keep_right')}
+          onSplit={() => videoSelection.respond('split')}
         />
       )}
       {replacement.preview !== null && (

@@ -1,22 +1,36 @@
 import type { FastifyInstance } from 'fastify';
+import { randomUUID } from 'node:crypto';
 import { basename, dirname } from 'node:path';
-import { planEpisodeMove, parseEpisodeFilename } from '@reelkeeper/core';
+import {
+  planEpisodeMove,
+  parseEpisodeFilename,
+  type MovieMovePlan,
+} from '@reelkeeper/core';
 import {
   ApiErrorResponseSchema,
   ApiReplacementPreviewSchema,
   ApiVideoFileInfoSchema,
+  ApiVideoSelectionPreviewSchema,
+  ApiVideoSelectionRequestSchema,
+  ApiVideoSelectionResponseSchema,
 } from '@reelkeeper/shared';
 import type {
   ApiReplacementPreview,
   ApiReplacementSide,
+  ApiVideoSelectionAction,
 } from '@reelkeeper/shared';
 import type { SqliteDatabase } from './db/connection.js';
 import { episodeDestinationFiles } from './filesystem/episode-destination.js';
 import { resolveSafeLibraryPath } from './filesystem/library-paths.js';
-import { scanLibrary } from './filesystem/library-scanner.js';
+import {
+  linkedCompanionsForVideo,
+  scanLibrary,
+} from './filesystem/library-scanner.js';
 import { getInboxItem } from './filesystem/library-watcher.js';
 import type { InboxItem } from './filesystem/library-watcher.js';
+import type { OperationExecutor } from './filesystem/operation-executor.js';
 import { probeVideoFile } from './filesystem/video-probe.js';
+import type { InboxEventBus } from './inbox-events.js';
 import { planInboxMovie } from './inbox-acceptance.js';
 import { readVideoNfoSummary } from './library-view.js';
 
@@ -24,10 +38,174 @@ import { readVideoNfoSummary } from './library-view.js';
 export interface VideoRouteOptions {
   database?: SqliteDatabase;
   libraryRoot?: string;
+  inboxEvents?: InboxEventBus;
+  operationExecutor?: Pick<OperationExecutor, 'executePlan'>;
 }
 
 class ReplacementPreviewError extends Error {
   override name = 'ReplacementPreviewError';
+}
+
+class VideoSelectionError extends Error {
+  override name = 'VideoSelectionError';
+}
+
+interface SelectionFolder {
+  folderPath: string;
+  existingPaths: string[];
+  /** The two movie videos in folder order, each with the files it owns. */
+  left: { videoPath: string; linkedFiles: string[] };
+  right: { videoPath: string; linkedFiles: string[] };
+}
+
+const fileStem = (path: string): string => {
+  const name = basename(path);
+  const dot = name.lastIndexOf('.');
+  return dot > 0 ? name.slice(0, dot) : name;
+};
+
+/** Companions linked to `video`, excluding those owned by a longer-named `other`. */
+const ownedFiles = (
+  companions: string[],
+  video: string,
+  other: string,
+): string[] => {
+  const otherFiles = new Set(linkedCompanionsForVideo(companions, other));
+  const longer = fileStem(other).length > fileStem(video).length;
+  return [
+    video,
+    ...linkedCompanionsForVideo(companions, video).filter(
+      (path) => !(longer && otherFiles.has(path)),
+    ),
+  ];
+};
+
+async function findSelectionFolder(
+  libraryRoot: string,
+  item: InboxItem,
+): Promise<SelectionFolder> {
+  if (item.mediaType === 'episode' || item.videoPath !== null) {
+    throw new VideoSelectionError(
+      'This inbox item is not a folder with multiple videos.',
+    );
+  }
+  const scan = await scanLibrary(libraryRoot);
+  const entry = scan.entries.find(
+    (candidate) =>
+      candidate.kind === 'existing_folder' &&
+      candidate.folderPath === item.sourcePath,
+  );
+  const videos =
+    entry?.kind === 'existing_folder'
+      ? entry.videoPaths.filter((path) => !parseEpisodeFilename(path))
+      : [];
+  const [first, second] = videos;
+  if (entry?.kind !== 'existing_folder' || !first || !second) {
+    throw new VideoSelectionError(
+      'The folder no longer contains multiple videos; refresh and try again.',
+    );
+  }
+  if (videos.length > 2) {
+    throw new VideoSelectionError(
+      'The selection supports folders with exactly two videos.',
+    );
+  }
+  return {
+    folderPath: entry.folderPath,
+    existingPaths: scan.existingPaths,
+    left: {
+      videoPath: first,
+      linkedFiles: ownedFiles(entry.companions, first, second),
+    },
+    right: {
+      videoPath: second,
+      linkedFiles: ownedFiles(entry.companions, second, first),
+    },
+  };
+}
+
+async function describeSelectionSide(
+  libraryRoot: string,
+  side: SelectionFolder['left'],
+): Promise<ApiReplacementSide> {
+  // A malformed NFO must not prevent comparing the video files themselves.
+  const nfo = await readVideoNfoSummary(libraryRoot, side.videoPath).catch(
+    () => null,
+  );
+  const poster = side.linkedFiles.find((path) =>
+    /^.+-poster\.(?:jpe?g|png|webp)$/i.test(basename(path)),
+  );
+  return {
+    videoPath: side.videoPath,
+    title: nfo?.title || null,
+    year: nfo?.year ?? null,
+    plot: nfo?.plot || null,
+    posterUrl: poster ? artworkUrl(poster) : null,
+    linkedFiles: side.linkedFiles,
+    file: await describeVideo(libraryRoot, side.videoPath),
+  };
+}
+
+const TRASH_ROOT = '.reelkeeper-trash';
+
+function planSelection(
+  folder: SelectionFolder,
+  action: ApiVideoSelectionAction,
+): { plan: MovieMovePlan; newFolderPath: string | null } {
+  const operations: MovieMovePlan['operations'] = [];
+  const moveTarget = action === 'keep_left' ? folder.right : folder.left;
+  if (action === 'split') {
+    const parent = dirname(folder.folderPath).replaceAll('\\', '/');
+    const base =
+      parent === '.'
+        ? fileStem(folder.right.videoPath)
+        : `${parent}/${fileStem(folder.right.videoPath)}`;
+    const occupied = new Set(
+      folder.existingPaths.map((path) => path.toLowerCase()),
+    );
+    let newFolderPath = base;
+    for (let suffix = 2; occupied.has(newFolderPath.toLowerCase()); suffix++) {
+      newFolderPath = `${base} (${suffix})`;
+    }
+    operations.push({ type: 'mkdir', to: newFolderPath });
+    for (const path of folder.right.linkedFiles) {
+      operations.push({
+        type: 'move',
+        from: path,
+        to: `${newFolderPath}/${basename(path)}`,
+      });
+    }
+    return {
+      plan: {
+        status: 'ready',
+        reviewReason: null,
+        requiresApproval: true,
+        operations,
+      },
+      newFolderPath,
+    };
+  }
+
+  const trashId = randomUUID();
+  if (!folder.existingPaths.includes(TRASH_ROOT)) {
+    operations.push({ type: 'mkdir', to: TRASH_ROOT });
+  }
+  for (const [index, path] of moveTarget.linkedFiles.entries()) {
+    operations.push({
+      type: 'move',
+      from: path,
+      to: `${TRASH_ROOT}/${trashId}-${index}`,
+    });
+  }
+  return {
+    plan: {
+      status: 'ready',
+      reviewReason: null,
+      requiresApproval: true,
+      operations,
+    },
+    newFolderPath: null,
+  };
 }
 
 const POSTER = /^(?:poster|.+-poster)\.(?:jpe?g|png|webp)$/i;
@@ -261,6 +439,113 @@ export function registerVideoRoutes(
         }
         throw error;
       }
+    },
+  );
+
+  server.get<{ Params: { id: string } }>(
+    '/api/inbox/:id/videos',
+    async (request, reply) => {
+      const { database, libraryRoot } = options;
+      if (!database || !libraryRoot) {
+        return reply.code(503).send(
+          ApiErrorResponseSchema.parse({
+            error: 'Video selection is not configured.',
+          }),
+        );
+      }
+      const item = getInboxItem(database, request.params.id);
+      if (!item) {
+        return reply
+          .code(404)
+          .send(
+            ApiErrorResponseSchema.parse({ error: 'Inbox item not found.' }),
+          );
+      }
+      try {
+        const folder = await findSelectionFolder(libraryRoot, item);
+        return ApiVideoSelectionPreviewSchema.parse({
+          folderPath: folder.folderPath,
+          left: await describeSelectionSide(libraryRoot, folder.left),
+          right: await describeSelectionSide(libraryRoot, folder.right),
+        });
+      } catch (error) {
+        if (error instanceof VideoSelectionError || isNotFound(error)) {
+          return reply.code(409).send(
+            ApiErrorResponseSchema.parse({
+              error:
+                error instanceof Error && !isNotFound(error)
+                  ? error.message
+                  : 'A video changed while comparing; refresh and try again.',
+            }),
+          );
+        }
+        throw error;
+      }
+    },
+  );
+
+  server.post<{ Params: { id: string }; Body: unknown }>(
+    '/api/inbox/:id/videos/resolve',
+    async (request, reply) => {
+      const { database, libraryRoot, operationExecutor } = options;
+      if (!database || !libraryRoot || !operationExecutor) {
+        return reply.code(503).send(
+          ApiErrorResponseSchema.parse({
+            error: 'Video selection is not configured.',
+          }),
+        );
+      }
+      const parsed = ApiVideoSelectionRequestSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send(
+          ApiErrorResponseSchema.parse({
+            error: 'A valid action and explicit approval are required.',
+          }),
+        );
+      }
+      const item = getInboxItem(database, request.params.id);
+      if (!item) {
+        return reply
+          .code(404)
+          .send(
+            ApiErrorResponseSchema.parse({ error: 'Inbox item not found.' }),
+          );
+      }
+
+      const resolveSelection = async () => {
+        try {
+          const folder = await findSelectionFolder(libraryRoot, item);
+          const { plan, newFolderPath } = planSelection(
+            folder,
+            parsed.data.action,
+          );
+          const result = await operationExecutor.executePlan(
+            plan,
+            parsed.data.approved,
+          );
+          return ApiVideoSelectionResponseSchema.parse({
+            batchId: result.batchId,
+            action: parsed.data.action,
+            newFolderPath,
+          });
+        } catch (error) {
+          if (error instanceof VideoSelectionError || isNotFound(error)) {
+            return reply.code(409).send(
+              ApiErrorResponseSchema.parse({
+                error:
+                  error instanceof Error && !isNotFound(error)
+                    ? error.message
+                    : 'A video changed; refresh and try again.',
+              }),
+            );
+          }
+          throw error;
+        }
+      };
+
+      return options.inboxEvents
+        ? options.inboxEvents.withLibraryLock(resolveSelection)
+        : resolveSelection();
     },
   );
 }
