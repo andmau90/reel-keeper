@@ -463,6 +463,7 @@ describe('inbox API and SSE', () => {
     }));
     const server = createServer({
       operationExecutor: {
+        executePlan: vi.fn(),
         listHistory: () => [batch],
         undoBatch,
       },
@@ -586,6 +587,9 @@ function insertInboxItem(
     status: 'candidates_found',
     accepted: false,
     acceptedTmdbId: null,
+    mediaType: 'movie',
+    season: null,
+    episode: null,
     parsedTitle: 'Amber Coast',
     parsedYear: 2004,
     candidates: [

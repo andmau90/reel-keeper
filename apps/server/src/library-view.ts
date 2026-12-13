@@ -29,7 +29,7 @@ export function toApiInboxItem(item: InboxItem) {
 
 async function readNfoSummary(
   nfoPath: string,
-): Promise<{ title: string; plot: string } | null> {
+): Promise<{ title: string; plot: string; year: number | null } | null> {
   try {
     const info = await lstat(nfoPath);
     if (info.isSymbolicLink() || !info.isFile()) {
@@ -39,6 +39,7 @@ async function readNfoSummary(
     return {
       title: document.metadata.title,
       plot: document.metadata.plot,
+      year: document.metadata.year,
     };
   } catch (error) {
     if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
@@ -46,6 +47,15 @@ async function readNfoSummary(
     }
     throw error;
   }
+}
+
+/** Reads the NFO summary that sits next to a library video. */
+export async function readVideoNfoSummary(
+  libraryRoot: string,
+  videoPath: string,
+): Promise<{ title: string; plot: string; year: number | null } | null> {
+  const stem = videoPath.slice(0, videoPath.length - extname(videoPath).length);
+  return readNfoSummary(resolve(libraryRoot, `${stem}.nfo`));
 }
 
 /** Reads the NFO summary of a movie folder that contains exactly one video. */

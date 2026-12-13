@@ -6,6 +6,7 @@ import { StatusBadge } from '../../components/StatusBadge/StatusBadge';
 import { MetadataEditor } from '../../components/metadata/MetadataEditor/MetadataEditor';
 import { CandidateCard } from '../../components/detail/CandidateCard/CandidateCard';
 import { SourceInfo } from '../../components/detail/SourceInfo/SourceInfo';
+import { VideoFileInfoBox } from '../../components/detail/VideoFileInfoBox/VideoFileInfoBox';
 import { formatEpisode } from '../../utils/formatters';
 import { Button } from '../../design-system/Button/Button';
 import { Badge } from '../../design-system/Badge/Badge';
@@ -183,6 +184,7 @@ export const DetailPage = ({
 
         <SourceInfo item={item} />
       </div>
+      {item.videoPath && <VideoFileInfoBox videoPath={item.videoPath} />}
       <Surface as="section" className="associated-files">
         <div className="section-title">
           <div>

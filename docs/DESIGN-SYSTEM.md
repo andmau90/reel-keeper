@@ -30,21 +30,22 @@ Import each component directly from its folder; there are no barrel exports.
 Every component has one named arrow-function export and a named props interface.
 Private CSS and tests live beside it, with tests in its direct `__tests__` child.
 
-| Component       | Purpose and options                                                                                                                                                    |
-| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Button`        | Native button; primary, secondary (default), ghost, danger, link; md, sm, icon sizes; `isLoading` disables activation and adds a spinner. Defaults to `type="button"`. |
-| `Spinner`       | Decorative loading indicator; the owner supplies meaningful status text.                                                                                               |
-| `Badge`         | Neutral, info, success, warning, or danger status label.                                                                                                               |
-| `Surface`       | Shared card/container; supports div, section, article, aside and padding variants.                                                                                     |
-| `Alert`         | Info, success, warning, danger feedback; danger uses `role="alert"`, other tones use `role="status"`. Supports an accessible dismiss action.                           |
-| `ConfirmDialog` | Themed modal confirmation with explicit approval, cancellation, Escape support, and focus management; pair with `useConfirm` for asynchronous decisions.               |
-| `FormField`     | Labelled control wrapper with optional description and error. Requires `htmlFor`.                                                                                      |
-| `TextInput`     | Native input props/ref with consistent appearance and `invalid` state.                                                                                                 |
-| `TextArea`      | Native textarea props/ref with consistent appearance and `invalid` state.                                                                                              |
-| `Select`        | Native select props/ref and options, with an `invalid` state.                                                                                                          |
-| `Checkbox`      | Native checkbox props/ref and required visible `label`.                                                                                                                |
-| `ThemeProvider` | Resolves, applies, persists, and synchronizes the theme preference.                                                                                                    |
-| `ThemeSwitcher` | Labelled Italian theme selector used on the Settings page (`/settings`, Impostazioni in navigation).                                                                   |
+| Component       | Purpose and options                                                                                                                                                                             |
+| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Button`        | Native button; primary, secondary (default), ghost, danger, link; md, sm, icon sizes; `isLoading` disables activation and adds a spinner. Defaults to `type="button"`.                          |
+| `Spinner`       | Decorative loading indicator; the owner supplies meaningful status text.                                                                                                                        |
+| `Badge`         | Neutral, info, success, warning, or danger status label.                                                                                                                                        |
+| `Surface`       | Shared card/container; supports div, section, article, aside and padding variants.                                                                                                              |
+| `Alert`         | Info, success, warning, danger feedback; danger uses `role="alert"`, other tones use `role="status"`. Supports an accessible dismiss action.                                                    |
+| `ConfirmDialog` | Themed modal confirmation with explicit approval, cancellation, Escape support, and focus management; pair with `useConfirm` for asynchronous decisions.                                        |
+| `Dialog`        | Themed modal shell (`md` or `wide`) with title, body and action slot; focuses the first action, handles Escape and restores focus. Used by richer decisions such as the replacement comparison. |
+| `FormField`     | Labelled control wrapper with optional description and error. Requires `htmlFor`.                                                                                                               |
+| `TextInput`     | Native input props/ref with consistent appearance and `invalid` state.                                                                                                                          |
+| `TextArea`      | Native textarea props/ref with consistent appearance and `invalid` state.                                                                                                                       |
+| `Select`        | Native select props/ref and options, with an `invalid` state.                                                                                                                                   |
+| `Checkbox`      | Native checkbox props/ref and required visible `label`.                                                                                                                                         |
+| `ThemeProvider` | Resolves, applies, persists, and synchronizes the theme preference.                                                                                                                             |
+| `ThemeSwitcher` | Labelled Italian theme selector used on the Settings page (`/settings`, Impostazioni in navigation).                                                                                            |
 
 Domain-specific components such as StatusBadge and MetadataInput remain in
 `components`; they translate domain meaning into these shared primitives.

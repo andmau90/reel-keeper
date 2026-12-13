@@ -39,6 +39,7 @@ import type { MovieMovePlan } from '@reelkeeper/core';
 import { type ServerSettings } from './settings.js';
 import { registerServerRoutes } from './server-routes.js';
 import { registerHistoryRoutes } from './history-routes.js';
+import { registerVideoRoutes } from './video-routes.js';
 import {
   acceptInboxCandidate,
   MoviePlacementReviewError,
@@ -94,6 +95,7 @@ export interface ServerOptions {
 export function createServer(options: ServerOptions = {}) {
   const server = Fastify({ logger: options.logger ?? false });
   registerServerRoutes(server, options);
+  registerVideoRoutes(server, options);
   server.get<{ Querystring: { limit?: string; offset?: string } }>(
     '/api/inbox',
     async (request, reply) => {
@@ -808,14 +810,6 @@ export function createServer(options: ServerOptions = {}) {
         return reply.code(400).send(
           ApiErrorResponseSchema.parse({
             error: 'A TMDB candidate and explicit approval are required.',
-          }),
-        );
-      }
-      if (parsed.data.replaceExisting && !options.movieDeletionEnabled) {
-        return reply.code(403).send(
-          ApiErrorResponseSchema.parse({
-            error:
-              'Replacing an existing movie requires REELKEEPER_ENABLE_MOVIE_DELETION=true.',
           }),
         );
       }

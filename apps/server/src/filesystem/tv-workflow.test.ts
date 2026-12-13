@@ -428,6 +428,65 @@ describe('TV series workflow', () => {
     }
   });
 
+  it('compares and replaces an existing episode, moving its linked files to the trash', async () => {
+    const f = await fixture();
+    try {
+      const original = 'Quiet.Signal.S01E01.mkv';
+      const season = 'Quiet Signal (2020)/Season 01';
+      const stem = `${season}/Quiet Signal (2020) - S01E01`;
+      await mkdir(join(f.root, season), { recursive: true });
+      await writeFile(join(f.root, original), 'new copy');
+      await writeFile(join(f.root, `${stem}.mkv`), 'existing copy');
+      await writeFile(join(f.root, `${stem}.nfo`), '<episodedetails />');
+      await f.poll();
+      await f.poll();
+      const item = listInboxItems(f.database).find(
+        (row) => row.sourcePath === original,
+      )!;
+
+      const preview = await f.server.inject({
+        url: `/api/inbox/${item.id}/replacement?tmdbId=33`,
+      });
+      expect(preview.statusCode, preview.body).toBe(200);
+      expect(preview.json()).toMatchObject({
+        mediaType: 'episode',
+        existing: {
+          videoPath: `${stem}.mkv`,
+          linkedFiles: [`${stem}.mkv`, `${stem}.nfo`],
+          file: { sizeBytes: 'existing copy'.length },
+        },
+        incoming: {
+          videoPath: original,
+          file: { sizeBytes: 'new copy'.length },
+        },
+      });
+
+      const replaced = await f.server.inject({
+        method: 'POST',
+        url: `/api/inbox/${item.id}/accept`,
+        payload: { tmdbId: 33, approved: true, replaceExisting: true },
+      });
+      expect(replaced.statusCode, replaced.body).toBe(200);
+      expect(await readFile(join(f.root, `${stem}.mkv`), 'utf8')).toBe(
+        'new copy',
+      );
+      const trash = join(f.root, '.reelkeeper-trash');
+      const trashed = await readdir(trash);
+      expect(trashed).toHaveLength(2);
+      const contents = await Promise.all(
+        trashed.map((name) => readFile(join(trash, name), 'utf8')),
+      );
+      expect(contents).toContain('existing copy');
+      expect(
+        listInboxItems(f.database).filter(
+          (row) => row.videoPath === `${stem}.mkv`,
+        ),
+      ).toHaveLength(1);
+    } finally {
+      await f.close();
+    }
+  });
+
   it('invalidates legacy movie recognition for TV filenames instead of reusing movie TMDB IDs', async () => {
     const f = await fixture(false);
     try {

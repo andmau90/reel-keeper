@@ -215,6 +215,77 @@ async function trashExistingDestination(
   }
 }
 
+/**
+ * Moves the video and linked files of an existing episode that occupy the
+ * destination to the reversible trash as one batch, and re-homes the rows
+ * that reference them so the incoming copy can take over the unique paths.
+ */
+async function trashExistingFiles(
+  options: AcceptanceOptions & {
+    operationExecutor: NonNullable<AcceptanceOptions['operationExecutor']>;
+  },
+  files: string[],
+  replacement: ReplacementState,
+): Promise<void> {
+  const { libraryRoot, database, operationExecutor: executor } = options;
+  const trashRoot = '.reelkeeper-trash';
+  const trashId = randomUUID();
+  const trashExists = await lstat(
+    await resolveSafeLibraryPath(libraryRoot, trashRoot),
+  )
+    .then(() => true)
+    .catch(() => false);
+  const moves = files.map((from, index) => ({
+    from,
+    to: `${trashRoot}/${trashId}-${index}`,
+  }));
+  const operations: MovieMovePlan['operations'] = [
+    ...(trashExists ? [] : [{ type: 'mkdir' as const, to: trashRoot }]),
+    ...moves.map(({ from, to }) => ({ type: 'move' as const, from, to })),
+  ];
+  const result = await executor.executePlan(
+    {
+      status: 'ready',
+      reviewReason: null,
+      requiresApproval: true,
+      operations,
+    },
+    true,
+  );
+  replacement.batchId = result.batchId;
+
+  const affected = new Set<string>();
+  database.transaction(() => {
+    for (const { from, to } of moves) {
+      for (const row of database
+        .prepare<[string, string], { id: string }>(
+          'SELECT id FROM inbox_items WHERE source_path = ? OR video_path = ?',
+        )
+        .all(from, from)) {
+        affected.add(row.id);
+      }
+      database
+        .prepare(
+          `UPDATE inbox_items
+           SET source_path = CASE WHEN source_path = ? THEN ? ELSE source_path END,
+               video_path = CASE WHEN video_path = ? THEN ? ELSE video_path END,
+               status = 'missing', updated_at = ?
+           WHERE source_path = ? OR video_path = ?`,
+        )
+        .run(from, to, from, to, new Date().toISOString(), from, from);
+      database
+        .prepare(
+          'UPDATE movie_metadata_state SET video_path = ? WHERE video_path = ?',
+        )
+        .run(to, from);
+    }
+  })();
+  for (const id of affected) {
+    const row = getInboxItem(database, id);
+    if (row) options.inboxEvents?.publish(row);
+  }
+}
+
 async function acceptInboxCandidateUnlocked(
   options: AcceptanceOptions,
   item: InboxItem,
@@ -229,17 +300,13 @@ async function acceptInboxCandidateUnlocked(
   const activity = options.inboxEvents?.beginActivity('saving', item.videoPath);
   try {
     if (parseEpisodeFilename(item.videoPath)) {
-      if (request.replaceExisting) {
-        throw new EpisodeReviewError(
-          'La sostituzione di una copia esistente non è disponibile per gli episodi.',
-        );
-      }
       if (
         !options.metadataWriter.refreshEpisode ||
         !options.operationExecutor
       ) {
         throw new Error('TV episode acceptance is not configured.');
       }
+      const executor = options.operationExecutor;
       const result = await options.metadataWriter.refreshEpisode(
         {
           tmdbId: request.tmdbId,
@@ -249,6 +316,14 @@ async function acceptInboxCandidateUnlocked(
         request.approved,
         request.organize ?? true,
         () => activity?.update('organizing'),
+        request.replaceExisting
+          ? (files) =>
+              trashExistingFiles(
+                { ...options, operationExecutor: executor },
+                files,
+                replacement,
+              )
+          : undefined,
       );
       try {
         if (result.moved) {
@@ -551,7 +626,15 @@ async function organizeInboxItem(
   return { batchId: result.batchId, status: 'moved' };
 }
 
-async function planInboxMovie(
+/**
+ * Plans the placement of a movie for the chosen TMDB candidate.
+ *
+ * @param libraryRoot Absolute library root.
+ * @param item Inbox item being accepted.
+ * @param tmdbId Selected TMDB candidate.
+ * @returns The move plan and the destination folder name, if any.
+ */
+export async function planInboxMovie(
   libraryRoot: string,
   item: InboxItem,
   tmdbId: number,

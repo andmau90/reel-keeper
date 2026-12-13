@@ -14,7 +14,9 @@ import type {
   ApiLibraryFolder,
   ApiLibrarySeries,
   ApiMovieMetadataResponse,
+  ApiReplacementPreview,
   ApiSettingsResponse,
+  ApiVideoFileInfo,
 } from '@reelkeeper/shared';
 import { App } from '../App.js';
 import type { ReactElement } from 'react';
@@ -76,6 +78,50 @@ const movieMetadata: ApiMovieMetadataResponse = {
     studios: ['Studio'],
     directors: ['A Director'],
     actors: [{ name: 'Actor One', character: 'Lead' }],
+  },
+};
+
+const videoFileInfo = (path: string, sizeBytes: number): ApiVideoFileInfo => ({
+  path,
+  fileName: path.split('/').pop() ?? path,
+  sizeBytes,
+  modifiedAt: '2025-01-01T10:00:00.000Z',
+  container: 'Matroska',
+  analysis: 'complete',
+  durationSeconds: 6120,
+  bitrateKbps: 8400,
+  video: { codec: 'H.264', width: 1920, height: 1080, frameRate: 23.976 },
+  audioTracks: [
+    { codec: 'AAC', channels: 6, sampleRate: 48000, language: 'ita' },
+  ],
+  subtitleTracks: [{ codec: 'SubRip', language: 'eng' }],
+});
+
+const replacementPreview: ApiReplacementPreview = {
+  mediaType: 'movie',
+  existing: {
+    videoPath: 'Amber Coast (2004)/Amber Coast (2004).mkv',
+    title: 'Amber Coast',
+    year: 2004,
+    plot: null,
+    posterUrl: null,
+    linkedFiles: ['Amber Coast (2004)/Amber Coast (2004).mkv'],
+    file: videoFileInfo(
+      'Amber Coast (2004)/Amber Coast (2004).mkv',
+      4_000_000_000,
+    ),
+  },
+  incoming: {
+    videoPath: inboxItem.sourcePath,
+    title: 'Amber Coast',
+    year: 2004,
+    plot: null,
+    posterUrl: null,
+    linkedFiles: [inboxItem.sourcePath],
+    file: {
+      ...videoFileInfo(inboxItem.sourcePath, 6_000_000_000),
+      bitrateKbps: 12000,
+    },
   },
 };
 
@@ -172,6 +218,17 @@ const mockApi = (
       }
       if (url === '/api/history') {
         return jsonResponse({ batches: historyBatches });
+      }
+      if (url.startsWith('/api/library/video-info?')) {
+        const path = new URL(url, 'http://localhost').searchParams.get(
+          'videoPath',
+        );
+        return jsonResponse(
+          videoFileInfo(path ?? 'unknown.mkv', 5_000_000_000),
+        );
+      }
+      if (url.startsWith(`/api/inbox/${itemId}/replacement?`)) {
+        return jsonResponse(replacementPreview);
       }
       if (
         url === `/api/inbox/${itemId}/metadata` &&
@@ -510,14 +567,16 @@ describe('App', () => {
       render(<App />);
       fireEvent.click(await screen.findByRole('button', { name: 'Accetta' }));
       fireEvent.click(screen.getByRole('button', { name: 'Conferma' }));
-      expect(await screen.findByRole('dialog')).toHaveTextContent(
-        'Spostare la nuova copia e i suoi file collegati',
-      );
+      const dialog = await screen.findByRole('dialog', {
+        name: 'Destinazione già occupata',
+      });
+      expect(dialog).toHaveTextContent('ORIGINALE');
+      expect(dialog).toHaveTextContent('NUOVO');
       expect(fetchMock).not.toHaveBeenCalledWith(
         '/api/library/companions/delete',
         expect.anything(),
       );
-      fireEvent.click(screen.getByRole('button', { name: 'Conferma' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Accetta sinistra' }));
       await waitFor(() =>
         expect(fetchMock).toHaveBeenCalledWith(
           '/api/library/companions/delete',
@@ -534,58 +593,88 @@ describe('App', () => {
     },
   );
 
-  it('offers to replace the existing movie and retries with explicit replacement', async () => {
-    const item: ApiInboxItem = { ...inboxItem, mediaType: 'movie' };
-    const fetchMock = mockApi(item, [], [], item, {}, true);
-    const originalFetch = fetchMock.getMockImplementation();
-    if (!originalFetch) throw new Error('Missing fetch mock.');
-    const accepts: unknown[] = [];
-    fetchMock.mockImplementation(
-      async (input: RequestInfo | URL, init?: RequestInit) => {
-        if (String(input) === `/api/inbox/${itemId}/accept`) {
-          const body = JSON.parse(String(init?.body)) as {
-            replaceExisting?: boolean;
-          };
-          accepts.push(body);
-          return body.replaceExisting
-            ? jsonResponse(
-                {
-                  batchId: '4b104e2c-8e42-4bc2-8d62-45b1aa12d0c8',
-                  current: movieMetadata,
-                  moveBatchId: null,
-                  moveStatus: 'moved',
-                },
-                200,
-              )
-            : jsonResponse(
-                { error: 'Destinazione occupata', code: 'destination_exists' },
-                409,
-              );
-        }
-        return originalFetch(input, init);
-      },
-    );
+  it.each(['movie', 'episode'] as const)(
+    'compares the %s copies and retries with explicit replacement on "Accetta destra"',
+    async (mediaType) => {
+      const item: ApiInboxItem = {
+        ...inboxItem,
+        mediaType,
+        season: mediaType === 'episode' ? 1 : null,
+        episode: mediaType === 'episode' ? 1 : null,
+      };
+      const fetchMock = mockApi(item, [], [], item, {}, true);
+      const originalFetch = fetchMock.getMockImplementation();
+      if (!originalFetch) throw new Error('Missing fetch mock.');
+      const accepts: unknown[] = [];
+      fetchMock.mockImplementation(
+        async (input: RequestInfo | URL, init?: RequestInit) => {
+          if (String(input) === `/api/inbox/${itemId}/accept`) {
+            const body = JSON.parse(String(init?.body)) as {
+              replaceExisting?: boolean;
+            };
+            accepts.push(body);
+            return body.replaceExisting
+              ? jsonResponse(
+                  {
+                    batchId: '4b104e2c-8e42-4bc2-8d62-45b1aa12d0c8',
+                    current: movieMetadata,
+                    moveBatchId: null,
+                    moveStatus: 'moved',
+                  },
+                  200,
+                )
+              : jsonResponse(
+                  {
+                    error: 'Destinazione occupata',
+                    code: 'destination_exists',
+                  },
+                  409,
+                );
+          }
+          return originalFetch(input, init);
+        },
+      );
+      window.history.replaceState({}, '', `/inbox/${itemId}`);
+      render(<App />);
+      await screen.findByRole('button', { name: 'Accetta' });
+      await waitFor(() =>
+        expect(
+          fetchMock.mock.calls.some(([url]) => String(url) === '/api/library'),
+        ).toBe(true),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      fireEvent.click(screen.getByRole('button', { name: 'Accetta' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Conferma' }));
+      const dialog = await screen.findByRole('dialog', {
+        name: 'Destinazione già occupata',
+      });
+      expect(
+        within(dialog).getByRole('region', { name: 'Originale (sinistra)' }),
+      ).toHaveTextContent('Amber Coast (2004).mkv');
+      expect(
+        within(dialog).getByRole('region', { name: 'Nuovo (destra)' }),
+      ).toHaveTextContent('12.0 Mb/s');
+      fireEvent.click(screen.getByRole('button', { name: 'Accetta destra' }));
+      await waitFor(() => expect(accepts).toHaveLength(2));
+      expect(accepts[1]).toMatchObject({
+        replaceExisting: true,
+        approved: true,
+      });
+      expect(fetchMock).not.toHaveBeenCalledWith(
+        '/api/library/companions/delete',
+        expect.anything(),
+      );
+    },
+  );
+
+  it('shows the technical details of the video in the detail page', async () => {
+    mockApi();
     window.history.replaceState({}, '', `/inbox/${itemId}`);
     render(<App />);
-    await screen.findByRole('button', { name: 'Accetta' });
-    await waitFor(() =>
-      expect(
-        fetchMock.mock.calls.some(([url]) => String(url) === '/api/library'),
-      ).toBe(true),
-    );
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    fireEvent.click(screen.getByRole('button', { name: 'Accetta' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Conferma' }));
-    expect(await screen.findByRole('dialog')).toHaveTextContent(
-      'Sostituirlo con questa copia?',
-    );
-    fireEvent.click(screen.getByRole('button', { name: 'Conferma' }));
-    await waitFor(() => expect(accepts).toHaveLength(2));
-    expect(accepts[1]).toMatchObject({ replaceExisting: true, approved: true });
-    expect(fetchMock).not.toHaveBeenCalledWith(
-      '/api/library/companions/delete',
-      expect.anything(),
-    );
+    expect(await screen.findByText('Dettagli tecnici')).toBeInTheDocument();
+    expect(await screen.findByText('1920×1080')).toBeInTheDocument();
+    expect(screen.getByText('8.4 Mb/s')).toBeInTheDocument();
+    expect(screen.getByText('AAC 5.1 ita')).toBeInTheDocument();
   });
 
   it('allows organizing an already accepted loose video again', async () => {

@@ -172,6 +172,67 @@ export const ApiLibraryResponseSchema = z.object({
     .default([]),
 });
 
+/**
+ * Technical details read from a video container. Fields the container does
+ * not expose are null; `analysis` states how much could be read.
+ */
+export const ApiVideoFileInfoSchema = z.object({
+  path: z.string().min(1),
+  fileName: z.string().min(1),
+  sizeBytes: z.number().int().nonnegative(),
+  modifiedAt: z.string().datetime(),
+  container: z.string().nullable(),
+  analysis: z.enum(['complete', 'unsupported_container', 'unreadable']),
+  durationSeconds: z.number().nonnegative().nullable(),
+  bitrateKbps: z.number().nonnegative().nullable(),
+  video: z
+    .object({
+      codec: z.string().nullable(),
+      width: z.number().int().positive().nullable(),
+      height: z.number().int().positive().nullable(),
+      frameRate: z.number().positive().nullable(),
+    })
+    .nullable(),
+  audioTracks: z.array(
+    z.object({
+      codec: z.string().nullable(),
+      channels: z.number().int().positive().nullable(),
+      sampleRate: z.number().positive().nullable(),
+      language: z.string().nullable(),
+    }),
+  ),
+  subtitleTracks: z.array(
+    z.object({
+      codec: z.string().nullable(),
+      language: z.string().nullable(),
+    }),
+  ),
+});
+
+export type ApiVideoFileInfo = z.infer<typeof ApiVideoFileInfoSchema>;
+
+/** One side of a replacement comparison: the existing or the incoming copy. */
+export const ApiReplacementSideSchema = z.object({
+  videoPath: z.string().min(1),
+  title: z.string().nullable(),
+  year: z.number().int().nullable(),
+  plot: z.string().nullable(),
+  posterUrl: z.string().nullable(),
+  /** Files that will be moved to the trash when this side is replaced. */
+  linkedFiles: z.array(z.string().min(1)),
+  file: ApiVideoFileInfoSchema,
+});
+
+/** Compares the copy occupying a destination with the incoming copy. */
+export const ApiReplacementPreviewSchema = z.object({
+  mediaType: z.enum(['movie', 'episode']),
+  existing: ApiReplacementSideSchema,
+  incoming: ApiReplacementSideSchema,
+});
+
+export type ApiReplacementSide = z.infer<typeof ApiReplacementSideSchema>;
+export type ApiReplacementPreview = z.infer<typeof ApiReplacementPreviewSchema>;
+
 export const ApiLibraryCompanionDeleteRequestSchema = z.object({
   videoPath: z.string().min(1),
   filePaths: z.array(z.string().min(1)).min(1),

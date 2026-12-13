@@ -114,7 +114,7 @@ async function fixture() {
 }
 
 describe('replacing an existing movie on acceptance', () => {
-  it('refuses to replace without the deletion gate or without a request', async () => {
+  it('refuses to replace without a request and allows it when deletion is disabled', async () => {
     const f = await fixture();
     const open = f.create(true);
     const gated = f.create(false);
@@ -127,18 +127,15 @@ describe('replacing an existing movie on acceptance', () => {
       });
       expect(conflict.statusCode).toBe(409);
       expect(conflict.json().code).toBe('destination_exists');
-      const forbidden = await gated.inject({
+      const replaced = await gated.inject({
         method: 'POST',
         url,
         payload: { tmdbId: 44, approved: true, replaceExisting: true },
       });
-      expect(forbidden.statusCode).toBe(403);
+      expect(replaced.statusCode).toBe(200);
       expect(
         await readFile(join(f.oldFolder, 'Amber Coast (2004).mkv'), 'utf8'),
-      ).toBe('old copy');
-      expect(await readFile(join(f.root, 'Amber.Coast.2004.mkv'), 'utf8')).toBe(
-        'new copy',
-      );
+      ).toBe('new copy');
     } finally {
       await open.close();
       await gated.close();
@@ -169,6 +166,51 @@ describe('replacing an existing movie on acceptance', () => {
       );
       const history = await server.inject({ url: '/api/history' });
       expect(history.json().batches.length).toBeGreaterThanOrEqual(3);
+    } finally {
+      await server.close();
+      await f.close();
+    }
+  });
+
+  it('compares the existing and incoming movie before replacing', async () => {
+    const f = await fixture();
+    const server = f.create(true);
+    try {
+      const preview = await server.inject({
+        url: `/api/inbox/${f.item.id}/replacement?tmdbId=44`,
+      });
+      expect(preview.statusCode, preview.body).toBe(200);
+      expect(preview.json()).toMatchObject({
+        mediaType: 'movie',
+        existing: {
+          videoPath: 'Amber Coast (2004)/Amber Coast (2004).mkv',
+          file: {
+            sizeBytes: 'old copy'.length,
+            analysis: 'unsupported_container',
+          },
+        },
+        incoming: {
+          videoPath: 'Amber.Coast.2004.mkv',
+          title: 'Amber Coast',
+          file: { sizeBytes: 'new copy'.length },
+        },
+      });
+      const info = await server.inject({
+        url: `/api/library/video-info?videoPath=${encodeURIComponent('Amber.Coast.2004.mkv')}`,
+      });
+      expect(info.statusCode).toBe(200);
+      expect(info.json()).toMatchObject({
+        fileName: 'Amber.Coast.2004.mkv',
+        container: 'MKV',
+      });
+      const unsafe = await server.inject({
+        url: `/api/library/video-info?videoPath=${encodeURIComponent('../secret.mkv')}`,
+      });
+      expect(unsafe.statusCode).toBe(400);
+      const missing = await server.inject({
+        url: `/api/library/video-info?videoPath=${encodeURIComponent('Nope.mkv')}`,
+      });
+      expect(missing.statusCode).toBe(404);
     } finally {
       await server.close();
       await f.close();

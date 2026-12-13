@@ -5,6 +5,8 @@ import {
   ApiLibraryCompanionDeleteResponseSchema,
   ApiLibraryResponseSchema,
   ApiMovieMetadataRefreshResponseSchema,
+  ApiReplacementPreviewSchema,
+  type ApiReplacementPreview,
   type ApiSettingsResponse,
   type ApiInboxItem,
   type ApiLibraryFolder,
@@ -26,6 +28,9 @@ import { SettingsPage } from '../pages/SettingsPage/SettingsPage';
 import { restartServer } from './restart-server';
 import { ConfirmDialog } from '../design-system/ConfirmDialog/ConfirmDialog';
 import { useConfirm } from '../design-system/ConfirmDialog/useConfirm';
+import { ReplaceComparisonDialog } from '../components/detail/ReplaceComparisonDialog/ReplaceComparisonDialog';
+import { formatEpisode } from '../utils/formatters';
+import { useReplacementChoice } from './useReplacementChoice';
 
 const upsertItem = (
   items: ApiInboxItem[],
@@ -38,6 +43,7 @@ const upsertItem = (
 
 export const App = () => {
   const confirmation = useConfirm();
+  const replacement = useReplacementChoice();
   const [route, setRoute] = useState<Route>(readRoute);
   const [items, setItems] = useState<ApiInboxItem[]>([]);
   const [folders, setFolders] = useState<ApiLibraryFolder[]>([]);
@@ -350,14 +356,23 @@ export const App = () => {
         requestError.code === 'destination_exists' &&
         item.videoPath
       ) {
-        if (
-          item.mediaType !== 'episode' &&
-          movieDeletionEnabled &&
-          (await confirmation.confirm(
-            'La destinazione è già occupata da un altro film. Sostituirlo con questa copia? Il film esistente verrà spostato nel cestino recuperabile e la nuova copia prenderà il suo posto. Potrai annullare dalla Cronologia (prima l’organizzazione, poi la rimozione).',
-          ))
-        ) {
+        let comparison: ApiReplacementPreview;
+        try {
+          comparison = await requestJson(
+            `/api/inbox/${encodeURIComponent(item.id)}/replacement?tmdbId=${tmdbId}`,
+            ApiReplacementPreviewSchema,
+          );
+        } catch (previewError) {
+          setError(errorMessage(previewError));
+          return;
+        }
+        const choice = await replacement.choose(comparison);
+        if (choice === 'replace') {
           await acceptCandidate(item, tmdbId, true);
+          return;
+        }
+        if (choice === 'cancel') {
+          setError('Destinazione occupata: nessun file è stato modificato.');
           return;
         }
         const videoPath = item.videoPath;
@@ -381,43 +396,31 @@ export const App = () => {
           );
           return;
         }
-        if (
-          await confirmation.confirm(
-            'La destinazione è già occupata. Spostare la nuova copia e i suoi file collegati nel cestino recuperabile, senza modificare la destinazione? Potrai annullare dalla Cronologia.',
-          )
-        ) {
-          try {
-            await requestJson(
-              '/api/library/companions/delete',
-              ApiLibraryCompanionDeleteResponseSchema,
-              {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                  videoPath,
-                  filePaths: paths,
-                  approved: true,
-                }),
-              },
-            );
-            const library = await requestJson(
-              '/api/library',
-              ApiLibraryResponseSchema,
-            );
-            setFolders(library.folders);
-            setLooseFiles(library.looseFiles);
-            setSeries(library.series);
-            setMovieDeletionEnabled(library.movieDeletionEnabled);
-            navigate('/inbox');
-          } catch (deletionError) {
-            setError(errorMessage(deletionError));
-          }
-        } else {
-          setError(
-            movieDeletionEnabled
-              ? 'Destinazione occupata: nessun file è stato modificato.'
-              : 'Destinazione occupata: nessun file è stato modificato. Per sostituire la copia esistente abilita REELKEEPER_ENABLE_MOVIE_DELETION e riavvia il server.',
+        try {
+          await requestJson(
+            '/api/library/companions/delete',
+            ApiLibraryCompanionDeleteResponseSchema,
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                videoPath,
+                filePaths: paths,
+                approved: true,
+              }),
+            },
           );
+          const library = await requestJson(
+            '/api/library',
+            ApiLibraryResponseSchema,
+          );
+          setFolders(library.folders);
+          setLooseFiles(library.looseFiles);
+          setSeries(library.series);
+          setMovieDeletionEnabled(library.movieDeletionEnabled);
+          navigate('/inbox');
+        } catch (deletionError) {
+          setError(errorMessage(deletionError));
         }
         return;
       }
@@ -542,6 +545,19 @@ export const App = () => {
           message={confirmation.message}
           onCancel={() => confirmation.respond(false)}
           onConfirm={() => confirmation.respond(true)}
+        />
+      )}
+      {replacement.preview !== null && (
+        <ReplaceComparisonDialog
+          preview={replacement.preview}
+          episodeLabel={
+            selectedItem?.mediaType === 'episode'
+              ? formatEpisode(selectedItem.season, selectedItem.episode)
+              : null
+          }
+          onCancel={() => replacement.respond('cancel')}
+          onAcceptLeft={() => replacement.respond('keep_original')}
+          onAcceptRight={() => replacement.respond('replace')}
         />
       )}
     </div>

@@ -1,0 +1,28 @@
+.replace-dialog__intro {
+  margin: 0 0 var(--space-4);
+}
+
+.replace-dialog__columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-4);
+  align-items: start;
+}
+
+.replace-dialog__legend {
+  display: grid;
+  gap: var(--space-1);
+  margin: var(--space-4) 0 0;
+  padding-left: var(--space-5);
+  font-size: var(--font-sm);
+}
+
+.replace-dialog__legend strong {
+  color: var(--color-text);
+}
+
+@media (width <= 48rem) {
+  .replace-dialog__columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

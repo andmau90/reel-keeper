@@ -6,6 +6,7 @@ import {
   type MovieMovePlan,
 } from '@reelkeeper/core';
 import { scanLibrary } from './library-scanner.js';
+import { episodeDestinationFiles } from './episode-destination.js';
 import { resolveSafeLibraryPath } from './library-paths.js';
 import {
   KodiNfoFieldSchema,
@@ -257,6 +258,7 @@ export class MovieMetadataWriter {
     approved: boolean,
     organize = true,
     onOrganizing?: () => void,
+    replaceDestination?: (files: string[]) => Promise<void>,
   ): Promise<{
     batch: OperationBatchResult;
     videoPath: string;
@@ -284,29 +286,47 @@ export class MovieMetadataWriter {
         episode.episode,
       ),
     ]);
-    const scan = await scanLibrary(this.libraryRoot);
     const sourceStem = request.videoPath.slice(
       0,
       -extname(request.videoPath).length,
     );
-    const companions = [
-      ...new Set(scan.entries.flatMap((entry) => entry.companions)),
-    ].filter(
-      (path) =>
-        path.toLowerCase().startsWith(sourceStem.toLowerCase()) &&
-        /^(?:\.|-(?:thumb|poster|fanart|clearlogo)\.)/i.test(
-          path.slice(sourceStem.length),
-        ),
-    );
-    const placement = planEpisodeMove({
-      sourcePath: request.videoPath,
-      companions,
-      existingPaths: scan.existingPaths,
-      title: show.title,
-      year: show.year,
-      season: episode.season,
-      episode: episode.episode,
-    });
+    const planPlacement = async () => {
+      const scan = await scanLibrary(this.libraryRoot);
+      const companions = [
+        ...new Set(scan.entries.flatMap((entry) => entry.companions)),
+      ].filter(
+        (path) =>
+          path.toLowerCase().startsWith(sourceStem.toLowerCase()) &&
+          /^(?:\.|-(?:thumb|poster|fanart|clearlogo)\.)/i.test(
+            path.slice(sourceStem.length),
+          ),
+      );
+      const placement = planEpisodeMove({
+        sourcePath: request.videoPath,
+        companions,
+        existingPaths: scan.existingPaths,
+        title: show.title,
+        year: show.year,
+        season: episode.season,
+        episode: episode.episode,
+      });
+      return { scan, placement };
+    };
+    let { scan, placement } = await planPlacement();
+    if (
+      organize &&
+      replaceDestination &&
+      placement.status === 'review' &&
+      placement.reviewReason === 'destination_exists'
+    ) {
+      const { files } = episodeDestinationFiles(scan, placement.videoPath);
+      if (files.includes(request.videoPath))
+        throw new EpisodeReviewError(
+          'Impossibile sostituire: il video coincide con la copia di destinazione.',
+        );
+      await replaceDestination(files);
+      ({ scan, placement } = await planPlacement());
+    }
     const plan: MovieMovePlan = organize
       ? placement
       : {

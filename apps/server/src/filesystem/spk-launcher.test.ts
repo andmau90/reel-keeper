@@ -14,7 +14,7 @@ async function freePort() {
   const address = server.address();
   if (!address || typeof address === 'string') throw new Error('No port');
   const port = address.port;
-  await new Promise((done, reject) =>
+  await new Promise<void>((done, reject) =>
     server.close((error) => (error ? reject(error) : done())),
   );
   return port;

@@ -225,21 +225,37 @@ When movie organization is available, placement is checked before metadata is
 written. A conflicting or ambiguous destination returns HTTP `409` without
 changing files; clients must display the error rather than treat it as success.
 For a destination collision, the error response additionally contains
-`"code": "destination_exists"`. The interface can offer to move the incoming
-video and its linked files to reversible trash, or (movies only, and only when
-`REELKEEPER_ENABLE_MOVIE_DELETION=true`) to replace the existing copy.
+`"code": "destination_exists"`. The interface compares the two copies
+(`GET /api/inbox/{id}/replacement`) and lets the user either keep the original
+(moving the incoming video and its linked files to reversible trash) or replace
+the existing copy, for movies and TV episodes alike; replacement does not depend
+on `REELKEEPER_ENABLE_MOVIE_DELETION`.
 
-#### Replacing an existing movie
+#### Replacing an existing movie or episode
 
-Sending `"replaceExisting": true` with `approved: true` moves the movie folder
-occupying the destination to `.reelkeeper-trash` as its own reversible batch
-and then places the new copy. It returns `403` when whole-movie deletion is
-disabled, and `409` when the destination is not a plain folder, contains the
-item itself, or holds TV episodes; it is rejected for episodes. If any later
-step fails, the trashed folder is restored automatically. The replaced movie's
+Sending `"replaceExisting": true` with `approved: true` moves what occupies the
+destination to `.reelkeeper-trash` as its own reversible batch and then places
+the new copy. For a movie it is the whole destination folder, and `409` is
+returned when the destination is not a plain folder, contains the item itself,
+or holds TV episodes. For a TV episode it is the destination video (whatever its
+extension) and its linked files (`.nfo`, subtitles, `-thumb`, `-poster`,
+`-fanart`, `-clearlogo`), never the rest of the season; `409` is returned when
+the video coincides with the destination. Replacement does not require
+`REELKEEPER_ENABLE_MOVIE_DELETION`. If any later
+step fails, the trashed files are restored automatically. The replaced item's
 inbox rows and saved metadata state follow it into the trash path, so undoing
 later requires reverting the new copy's batches first and then the trash batch
-(the scanner re-adds the restored movie).
+(the scanner re-adds the restored item).
+
+#### `GET /api/inbox/{id}/replacement?tmdbId={id}`
+
+Read-only comparison of the copy occupying the destination of the chosen
+candidate (`existing`) and the incoming copy (`incoming`). Each side contains
+`videoPath`, `title`, `year`, `plot`, `posterUrl`, `linkedFiles` (the files that
+would be trashed if that side loses) and `file`, the technical details described
+below. `existing` data comes from the library (NFO and poster); `incoming` data
+comes from the TMDB candidate. Returns `409` when the destination is not
+occupied by another copy and `400`/`404` for invalid requests.
 
 For TV episodes, the candidate ID identifies a **show**, not an episode.
 TMDB show, season, and episode details are fetched before files change.
@@ -318,6 +334,22 @@ Response shape:
 null or absent when the associated file or metadata is unavailable.
 `movieDeletionEnabled` reflects the server's
 `REELKEEPER_ENABLE_MOVIE_DELETION` environment setting.
+
+### `GET /api/library/video-info?videoPath=...`
+
+Read-only technical details of one library video (`videoPath` is relative to
+the library root; unsafe paths return `400`, missing files `404`). The response
+contains `path`, `fileName`, `sizeBytes`, `modifiedAt`, `container`,
+`durationSeconds`, `bitrateKbps` (average, from size and duration),
+`video` (`codec`, `width`, `height`, `frameRate`), `audioTracks` (`codec`,
+`channels`, `sampleRate`, `language`) and `subtitleTracks` (`codec`,
+`language`). Fields the container does not expose are `null`.
+
+Details are parsed from the file headers without external tools for MP4/MOV and
+Matroska/WebM. `analysis` tells how much could be read: `complete`,
+`unsupported_container` (other formats: only size, modification time and
+extension are reported) or `unreadable` (a supported container with damaged or
+oversized metadata). Library list responses do not include these details.
 
 ### `POST /api/library/movie/delete`
 
